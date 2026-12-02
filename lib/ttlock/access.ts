@@ -15,7 +15,7 @@ import {
 
 type Relation<T> = T | T[] | null;
 
-type AccessSyncResult = {
+export type AccessSyncResult = {
   created: number;
   updated: number;
   unchanged: number;
@@ -383,6 +383,7 @@ async function provisionDevice(input: {
 
 export async function reconcileSmartLockAccessForTenancy(
   tenancyId: string,
+  options?: { deviceIds?: string[] },
 ): Promise<AccessSyncResult> {
   const result: AccessSyncResult = {
     created: 0,
@@ -427,7 +428,9 @@ export async function reconcileSmartLockAccessForTenancy(
   const validFrom = new Date(
     Math.max(malaysiaStart(startDate).getTime(), now.getTime() - 5 * 60_000),
   );
-  const devices = await loadTenancyDevices(tenancy);
+  const loaded = await loadTenancyDevices(tenancy);
+  const allowed = options?.deviceIds ? new Set(options.deviceIds) : null;
+  const devices = allowed ? loaded.filter((device) => allowed.has(device.id)) : loaded;
   if (!devices.length) {
     result.skipped += 1;
     return result;
