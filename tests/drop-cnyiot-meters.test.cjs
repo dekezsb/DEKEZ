@@ -6,7 +6,8 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const devices = fs.readFileSync(path.join(root, 'app/smart-devices/page.tsx'), 'utf8');
 const roomCard = fs.readFileSync(path.join(root, 'app/properties/[id]/rooms/[roomId]/room-smart-devices.tsx'), 'utf8');
-const discovery = fs.readFileSync(path.join(root, 'app/smart-devices/actions.ts'), 'utf8');
+const discovery = fs.readFileSync(path.join(root, 'app/smart-devices/actions.ts'), 'utf8')
+  + fs.readFileSync(path.join(root, 'lib/ttlock/device-sync.ts'), 'utf8');
 
 test('Smart Devices no longer advertises CNYIOT inventory or waits for a CNYIOT API', () => {
   assert.doesNotMatch(devices, /getCnyiotConfigStatus/);

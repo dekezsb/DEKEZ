@@ -1,5 +1,6 @@
 import "server-only";
 
+import { getOwnLockAccess } from "@/lib/data/own-lock-access";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import {
@@ -152,14 +153,7 @@ export async function getTenantPortalData() {
         )
         .eq("tenant_profile_id", user.id)
         .order("created_at", { ascending: false }),
-      dataClient
-        .from("smart_lock_access_grants")
-        .select(
-          "id,tenancy_id,access_scope,keyboard_password,credential_state,valid_from,valid_until,smart_lock_devices(provider_lock_name),rooms(name,room_number)",
-        )
-        .eq("tenant_profile_id", user.id)
-        .in("credential_state", ["active", "pending_generation", "revoke_pending"])
-        .order("valid_until"),
+      getOwnLockAccess(user.id),
     ]);
 
   const tenantRecords = tenantRecordsResult.data ?? [];
@@ -877,19 +871,7 @@ export async function getTenantPortalData() {
       ...request,
       amount: numberValue(request.amount),
     })),
-    lockAccess: (lockAccessResult.data ?? []).map((grant) => ({
-      id: grant.id,
-      tenancyId: grant.tenancy_id,
-      accessScope: grant.access_scope,
-      passcode: grant.keyboard_password,
-      state: grant.credential_state,
-      validFrom: grant.valid_from,
-      validUntil: grant.valid_until,
-      lockName:
-        one(grant.smart_lock_devices)?.provider_lock_name?.trim() ?? "TTLock",
-      roomName:
-        one(grant.rooms)?.room_number ?? one(grant.rooms)?.name ?? null,
-    })),
+    lockAccess: lockAccessResult,
     tickets,
     documents,
     agreements,
