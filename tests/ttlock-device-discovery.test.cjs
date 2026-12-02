@@ -216,20 +216,22 @@ test('verified top-up auto-recharge is idempotent and does not credit older appr
 
 test('Smart Devices auto-link unambiguous names and leave unclear ones for Super Admin confirmation', () => {
   const actions = fs.readFileSync(path.join(root, 'app/smart-devices/actions.ts'), 'utf8');
-  assert.match(actions, /planTTLockLockSync/);
-  assert.match(actions, /planTTLockMeterSync/);
-  assert.match(actions, /planDiscoveredLockAutoLinks/);
-  assert.match(actions, /planDiscoveredMeterAutoLinks/);
-  assert.match(actions, /listTTLockElectricMeters/);
-  assert.match(actions, /property_id: null/);
-  assert.match(actions, /assignment_source: AUTO_ALIAS_SOURCE/);
-  assert.match(actions, /is\("property_id", null\)/);
+  const sync = fs.readFileSync(path.join(root, 'lib/ttlock/device-sync.ts'), 'utf8');
+  assert.match(sync, /planTTLockLockSync/);
+  assert.match(sync, /planTTLockMeterSync/);
+  assert.match(sync, /planDiscoveredLockAutoLinks/);
+  assert.match(sync, /planDiscoveredMeterAutoLinks/);
+  assert.match(sync, /listTTLockElectricMeters/);
+  assert.match(sync, /property_id: null/);
+  assert.match(sync, /assignment_source: AUTO_ALIAS_SOURCE/);
+  assert.match(sync, /is\("property_id", null\)/);
+  assert.match(actions, /syncTTLockDevicesAndMeters/);
   assert.match(actions, /assignTTLockDevice/);
   assert.match(actions, /assignTTLockMeter/);
   assert.match(actions, /unassignTTLockDevice/);
   assert.match(actions, /unassignTTLockMeter/);
   assert.match(actions, /requireRole\(\["super_admin"\]/);
-  const syncFn = actions.slice(actions.indexOf('export async function syncTTLockDevices()'), actions.indexOf('async function loadAssignmentOptions()'));
+  const syncFn = sync.slice(sync.indexOf('export async function syncTTLockDevicesAndMeters()'));
   assert.doesNotMatch(syncFn, /reconcileSmartLockAccessForTenancy\(/);
   assert.doesNotMatch(syncFn, /addTTLock|deleteTTLock|changeTTLock|rechargeTTLock/);
   const page = fs.readFileSync(path.join(root, 'app/smart-devices/page.tsx'), 'utf8');
@@ -366,8 +368,8 @@ test('lock inventory updates never carry a new property or room, so existing ass
   });
   assert.equal(plan.updates.length, 1);
   assert.ok(!('property_id' in plan.updates[0]));
-  const actions = fs.readFileSync(path.join(root, 'app/smart-devices/actions.ts'), 'utf8');
-  const updateBlock = actions.slice(actions.indexOf('for (const update of lockPlan.updates)'), actions.indexOf('for (const missing of lockPlan.missing)'));
+  const sync = fs.readFileSync(path.join(root, 'lib/ttlock/device-sync.ts'), 'utf8');
+  const updateBlock = sync.slice(sync.indexOf('for (const update of lockPlan.updates)'), sync.indexOf('for (const missing of lockPlan.missing)'));
   assert.match(updateBlock, /lockPayload/);
   assert.doesNotMatch(updateBlock, /property_id:/);
   assert.doesNotMatch(updateBlock, /room_id:/);
