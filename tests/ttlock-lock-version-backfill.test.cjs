@@ -125,11 +125,10 @@ test('Sync and provision fetch /v3/lock/detail when the stored version is missin
   assert.match(client, /\/v3\/lock\/detail/);
   assert.match(client, /pickSafeLockDetail/);
 
-  const actions = read('app/smart-devices/actions.ts');
+  const actions = read('lib/ttlock/device-sync.ts');
   assert.match(actions, /existingProviderData\?\.keyboardPasswordVersion/);
   const syncFn = actions.slice(
-    actions.indexOf('export async function syncTTLockDevices()'),
-    actions.indexOf('async function loadAssignmentOptions()'),
+    actions.indexOf('export async function syncTTLockDevicesAndMeters()'),
   );
   assert.match(syncFn, /fillMissingLockVersions/);
   assert.match(syncFn, /getTTLockLockDetail/);
