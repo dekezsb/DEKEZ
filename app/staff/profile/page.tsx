@@ -7,8 +7,10 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { DoorAccessCard } from "@/components/tenant/door-access-card";
 import { DocumentPreview } from "@/components/ui/document-preview";
 import { getCurrentUserAccess } from "@/lib/auth/session";
+import { getOwnLockAccess } from "@/lib/data/own-lock-access";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
   updateManagementBankDetails,
@@ -49,7 +51,7 @@ export default async function ManagementProfilePage({
 
   const params = await searchParams;
   const admin = createAdminClient();
-  const [{ data: profile }, { data: documents }] = await Promise.all([
+  const [{ data: profile }, { data: documents }, lockAccess] = await Promise.all([
     admin
       .from("profiles")
       .select(
@@ -64,6 +66,7 @@ export default async function ManagementProfilePage({
       )
       .eq("profile_id", user.id)
       .order("uploaded_at", { ascending: false }),
+    getOwnLockAccess(user.id),
   ]);
 
   const documentItems = await Promise.all(
@@ -102,6 +105,12 @@ export default async function ManagementProfilePage({
           Identity document uploaded for Admin review.
         </div>
       ) : null}
+
+      <DoorAccessCard
+        description="Your personal codes work only for the dates shown. Do not share them."
+        lockAccess={lockAccess}
+        title="My Room Access"
+      />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
