@@ -1,5 +1,7 @@
 import type { ProfitLossReport, ProfitLossRow } from "./report-data";
 import { profitLossGroups } from "./profit-loss-groups";
+import { balanceSheetStatement, profitLossStatement, trialBalanceStatement, type FinancialStatement } from "./financial-statement";
+import { financialYearStart } from "./financial-year";
 import { outletComparison, outletComparisonColumns, comparisonAmounts } from "./outlet-comparison";
 
 // Presentation snapshots only. No database client, posting, or alternative
@@ -20,6 +22,8 @@ export type FinancialReportExport = {
   rows: ReportPrintRow[];
   notes: string[];
   warnings: string[];
+  /** When present, the PDF is printed as an AutoCount-style statement instead of a boxed table. */
+  statement?: FinancialStatement;
 };
 export type ReportAccount = { id: string; code: string; system_key: string | null; report_group: string };
 
@@ -51,6 +55,7 @@ function amountRow(label: string, amount: number, kind: "total" | "final" = "tot
 export function profitLossExport(input: {
   company: ReportCompany; report: ProfitLossReport; accounts: ReportAccount[];
   startDate: string; endDate: string; scope: string;
+  priorReport?: ProfitLossReport; priorStartDate?: string; priorEndDate?: string;
 }): FinancialReportExport {
   const { company, report, accounts, startDate, endDate, scope } = input;
   const accountFor = (row: ProfitLossRow) => accounts.find((account) =>
@@ -81,6 +86,11 @@ export function profitLossExport(input: {
       ...(report.revenue.concat(report.costsOfSales, report.expenses).some((row) => !accountFor(row))
         ? ["A dash in Account code denotes a report category without a unique mapped account code; no code has been invented."] : [])],
     warnings: [],
+    statement: profitLossStatement({
+      report, prior: input.priorReport, startDate, endDate, priorStartDate: input.priorStartDate, priorEndDate: input.priorEndDate,
+      isOtherIncome: (row) => accountFor(row)?.report_group === "other_income",
+      notes: ["Accrual basis. Refundable tenant deposits are excluded from income.", `Scope: ${scope}`],
+    }),
   };
 }
 
@@ -111,7 +121,7 @@ export function balanceSheetExport(input: {
   company: ReportCompany; date: string; priorDate: string; scope: string;
   rows: { code: string; label: string; section: string; amount: number; priorAmount: number }[];
   totals: { section: string; amount: number; priorAmount: number }[];
-  difference: number; priorDifference: number; search: string; showZero: boolean;
+  difference: number; priorDifference: number; search: string; showZero: boolean; comparison?: boolean;
 }): FinancialReportExport {
   const { company, date, priorDate, scope, totals } = input;
   const rows: ReportPrintRow[] = [];
@@ -134,6 +144,10 @@ export function balanceSheetExport(input: {
     filename: `DEKEZ_Balance_Sheet_${date}.pdf`,
     columns: ["Account code", "Account name", date, priorDate], widths: [67, 222, 113, 113],
     rows, notes: [balanceBasisNote, `Account display: ${input.showZero ? "including" : "excluding"} zero-balance rows.${input.search ? ` Search: ${input.search}` : ""}`], warnings,
+    statement: balanceSheetStatement({
+      date, priorDate, financialYearStart: financialYearStart(date), rows: input.rows, totals, difference: input.difference, priorDifference: input.priorDifference, comparison: input.comparison,
+      notes: [balanceBasisNote, `Scope: ${scope}`],
+    }),
   };
 }
 
@@ -154,5 +168,9 @@ export function trialBalanceExport(input: {
       { kind: "final", cells: ["", "TOTAL DEBIT / TOTAL CREDIT", reportMoney(input.debit), reportMoney(input.credit)] }],
     notes: [balanceBasisNote, "Account ranges and report categories are preserved exactly as displayed; this export does not create or correct ledger postings."],
     warnings,
+    statement: trialBalanceStatement({
+      startDate: input.startDate, endDate: input.endDate, rows: input.rows, debit: input.debit, credit: input.credit,
+      notes: [balanceBasisNote, `Scope: ${input.scope}`],
+    }),
   };
 }
