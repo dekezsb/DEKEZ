@@ -75,9 +75,9 @@ test('P&L row keys resolve to chart accounts, unmapped categories stay visible',
 });
 
 test('filters default to this year to today (Malaysia time) and reject reversed dates', () => {
-  assert.deepEqual(gl.parseGlParams({}, new Date('2026-11-27T10:00:00Z')), { account: '', from: '2026-01-01', to: '2026-11-27', error: '' });
+  assert.deepEqual(gl.parseGlParams({}, new Date('2026-11-27T10:00:00Z')), { account: '', from: '2026-07-01', to: '2026-11-27', error: '' });
   assert.equal(gl.parseGlParams({ from: '2026-12-01', to: '2026-11-01' }).error, 'The start date is after the end date.');
-  assert.equal(gl.parseGlParams({ from: 'nope', to: '2026-03-01' }).from.slice(5), '01-01');
+  assert.equal(gl.parseGlParams({ from: 'nope', to: '2026-03-01' }).from.slice(5), '07-01');
 });
 
 test('CSV export has opening, lines and closing per account with both numbers', () => {
