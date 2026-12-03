@@ -1,6 +1,6 @@
 import { ChevronRight } from "lucide-react";
 import { CsvDownloadButton } from "@/components/accounting/csv-download-button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { ProfitLossReport, ProfitLossRow } from "@/lib/accounting/report-data";
 import { profitTrend } from "@/lib/accounting/profit-trend";
@@ -198,6 +198,7 @@ export function ProfitLossStatement({
   outlets,
   company,
   accounts,
+  comparison = true,
 }: {
   currentReport: ProfitLossReport;
   priorReport: ProfitLossReport;
@@ -210,6 +211,7 @@ export function ProfitLossStatement({
   outlets?: { id: string; name: string }[];
   company: ReportCompany;
   accounts: ReportAccount[];
+  comparison?: boolean;
 }) {
   const currentGroups = profitLossGroups(currentReport);
   const priorGroups = profitLossGroups(priorReport);
@@ -254,13 +256,9 @@ export function ProfitLossStatement({
   return (
     <Card>
       <CardHeader className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-        <div>
-          <CardTitle>Profit &amp; Loss Statement</CardTitle>
-          <CardDescription>{dateLabel(startDate)} to {dateLabel(endDate)} · accrual basis · deposits excluded from income · {propertyScope}</CardDescription>
-          <p className="mt-1 text-xs text-gray-600">Compared with {dateLabel(priorStartDate)} to {dateLabel(priorEndDate)} · {propertyScope}</p>
-        </div>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <FinancialPdfButton report={profitLossExport({ company, accounts, report: currentReport, startDate, endDate, scope: propertyScope })} />
+        <p className="text-sm text-gray-600">Accrual basis · deposits excluded from income · {propertyScope}.{comparison ? ` Compared with ${dateLabel(priorStartDate)} to ${dateLabel(priorEndDate)}.` : ""}</p>
+        <div className="flex shrink-0 flex-wrap gap-2">
+          <FinancialPdfButton report={profitLossExport({ company, accounts, report: currentReport, startDate, endDate, scope: propertyScope, ...(comparison ? { priorReport, priorStartDate, priorEndDate } : {}) })} />
           <CsvDownloadButton fileName={`DEKEZ-profit-and-loss-${startDate}-to-${endDate}.csv`} label="Download P&L CSV" rows={summaryCsvRows} />
           <CsvDownloadButton fileName={`DEKEZ-profit-and-loss-ledger-${startDate}-to-${endDate}.csv`} label="Download detailed ledger" rows={ledgerCsvRows} />
         </div>
@@ -284,11 +282,11 @@ export function ProfitLossStatement({
         <div className="mb-4 rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
           <strong>Audit breakdown:</strong> Open any account below to see every source record inside the current-period total. Each ledger is checked back to the P&amp;L figure and follows the selected period and outlet.
         </div>
-        <Table className="min-w-[780px]">
+        <Table className={comparison ? "min-w-[780px]" : "min-w-[480px] [&>tbody>tr>td:nth-child(n+3)]:hidden [&>thead>tr>th:nth-child(n+3)]:hidden [&_summary]:!grid-cols-[70%_30%] [&_summary>span:nth-child(n+3)]:hidden"}>
           <TableHeader>
             <TableRow>
               <TableHead className="w-[46%]">Account · open for ledger</TableHead>
-              <TableHead className="w-[18%] text-right">Current period</TableHead>
+              <TableHead className="w-[18%] text-right">{comparison ? "Current period" : "Selected year"}</TableHead>
               <TableHead className="w-[18%] text-right">Previous period</TableHead>
               <TableHead className="w-[18%] text-right">Difference</TableHead>
             </TableRow>
