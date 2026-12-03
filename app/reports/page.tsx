@@ -44,6 +44,10 @@ import { balanceSnapshot, type BalanceBasisLine, type BalanceRow, type BalanceSn
 import { CompactReconciliationList } from "@/components/accounting/compact-reconciliation-list";
 import { OutletBalanceTable, type OutletBalanceEntry } from "@/components/accounting/outlet-balance-table";
 import { outletProfit } from "@/lib/accounting/outlet-profit";
+import { financialYearStart, financialYearEnd, financialYearOptions, formatDayMonthYear } from "@/lib/accounting/financial-year";
+import { ReportHeading } from "@/components/accounting/report-heading";
+import { ReportNav } from "@/components/accounting/report-nav";
+import { ReportActionButton } from "@/components/accounting/report-actions";
 import { PnlPeriodFields } from "@/components/accounting/pnl-period-fields";
 import { reportPeriod } from "@/lib/accounting/report-period";
 import { ReconciliationSubmitButton } from "@/components/accounting/reconciliation-submit-button";
@@ -288,15 +292,16 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
   const selectedMonth = validMonth(params.month) ?? new Date().toISOString().slice(0, 7);
   const startDate = `${selectedMonth}-01`;
   let endDate = monthEnd(selectedMonth);
-  let yearStartDate = `${selectedMonth.slice(0, 4)}-01-01`;
+  let yearStartDate = financialYearStart(endDate);
   const priorDates = previousPeriod(startDate, endDate);
   const properties = (await getProperties()).filter((property) => property.company_id === company.id);
   const propertyIds = properties.map((property) => property.id);
   const selectedPropertyId = properties.some((property) => property.id === params.property) ? params.property ?? "" : "";
   const tab = ["overview", "profit-loss", "balance-sheet", "trial-balance", "bank", "bank-history", "journal", "ledger"].includes(params.tab ?? "") ? params.tab ?? "overview" : "overview";
   const bankFlow: "credit" | "debit" = params.bankFlow === "debit" ? "debit" : "credit";
-  const period = ["monthly", "six-months", "yearly", "custom"].includes(params.period ?? "") ? params.period! : "monthly";
+  const period = ["monthly", "six-months", "yearly", "custom"].includes(params.period ?? "") ? params.period! : (tab === "profit-loss" || tab === "balance-sheet" ? "yearly" : "monthly");
   const comparison = params.comparison === "last-year" ? "last-year" : "previous";
+  const reportView: "single" | "comparison" = params.view === "comparison" ? "comparison" : "single";
   let pnlDates = reportPeriod(selectedMonth);
   let periodError = "";
   if (tab === "profit-loss" || tab === "balance-sheet") {
@@ -305,7 +310,7 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
   }
   if (tab === "balance-sheet") {
     endDate = pnlDates.endDate;
-    yearStartDate = `${endDate.slice(0, 4)}-01-01`;
+    yearStartDate = financialYearStart(endDate);
   }
 
 
@@ -997,12 +1002,6 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
           <h1 className="mt-2 text-2xl font-semibold text-gray-950 sm:text-3xl">Accounts &amp; Reports</h1>
           <p className="mt-2 max-w-3xl text-sm text-gray-600">Bukku-style accrual P&amp;L, invoice control and bank matching using the records already inside DEKEZ.</p>
         </div>
-        <form className="grid gap-2 rounded-lg border border-[#d7dde5] bg-white p-3 sm:grid-cols-2 xl:max-w-2xl" method="get">
-          <input name="tab" type="hidden" value={tab} />
-          {(tab === "profit-loss" || tab === "balance-sheet") ? <PnlPeriodFields key={`${period}-${selectedMonth}-${params.from}-${params.to}-${comparison}`} period={period} month={selectedMonth} from={params.from} to={params.to} comparison={comparison} /> : <label className="text-xs font-medium text-gray-600">Reporting month<input className="mt-1 h-10 w-full rounded-md border border-[#d7dde5] px-3 text-sm" defaultValue={selectedMonth} name="month" type="month" /></label>}
-          <label className="text-xs font-medium text-gray-600">Outlet / property<select className="mt-1 h-10 w-full rounded-md border border-[#d7dde5] bg-white px-3 text-sm" defaultValue={selectedPropertyId} name="property"><option value="">All outlets / properties</option>{properties.map((property) => <option key={property.id} value={property.id}>{property.name}</option>)}</select></label>
-          <Button className="self-end" type="submit">View</Button>
-        </form>
       </div>
 
       {params.error ? <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{errorMessages[params.error] ?? "The accounting action could not be completed."}</div> : null}
@@ -1035,12 +1034,26 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
         </div>
       ) : null}
 
-      <nav className="flex gap-2 overflow-x-auto border-b border-[#d7dde5] pb-3">
-        {tabs.map((item) => {
-          const Icon = item.icon;
-          return <Button asChild className="shrink-0" key={item.key} variant={tab === item.key ? "default" : "outline"}><Link href={"href" in item && item.href ? item.href : tabHref(item.key, selectedMonth, selectedPropertyId, selectedStatementId)}><Icon className="h-4 w-4" />{item.label}</Link></Button>;
-        })}
-      </nav>
+      <div className="grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
+        <ReportNav active={tab} month={selectedMonth} property={selectedPropertyId} statement={selectedStatementId} />
+        <div className="min-w-0 space-y-6">
+          <form className="rounded-lg border border-[#e8e1d5] bg-[#fffdf8] p-4 print:hidden" method="get">
+            <input name="tab" type="hidden" value={tab} />
+            {(tab === "profit-loss" || tab === "balance-sheet") ? (
+              <PnlPeriodFields key={`${period}-${selectedMonth}-${params.from}-${params.to}-${comparison}-${reportView}`} period={period} month={selectedMonth} from={params.from} to={params.to} comparison={comparison} view={reportView} fyOptions={financialYearOptions(pnlDates.endDate, 4, 1, pnlDates.endDate)} fyFrom={pnlDates.startDate} fyTo={pnlDates.endDate}>
+                <label className="min-w-[10rem] text-xs font-medium text-gray-600">Outlet<select className="mt-1 h-10 w-full rounded-md border border-[#e8e1d5] bg-white px-3 text-sm" defaultValue={selectedPropertyId} name="property"><option value="">All outlets</option>{properties.map((property) => <option key={property.id} value={property.id}>{property.name}</option>)}</select></label>
+                <div className="ml-auto flex shrink-0 flex-nowrap gap-2"><Button className="whitespace-nowrap" type="submit">View</Button><ReportActionButton label="Print / PDF" target="print" /><ReportActionButton label="Excel" target="excel" /></div>
+              </PnlPeriodFields>
+            ) : (
+              <div className="flex flex-wrap items-end gap-3">
+                <label className="min-w-[15rem] text-xs font-medium text-gray-600">Financial year<select className="mt-1 h-10 w-full rounded-md border border-[#e8e1d5] bg-white px-3 text-sm" defaultValue={selectedMonth} name="month">{financialYearOptions(endDate, 4, 1, endDate).map((o) => <option key={o.month} value={o.month}>{o.label}</option>)}{financialYearOptions(endDate, 4, 1, endDate).some((o) => o.month === selectedMonth) ? null : <option value={selectedMonth}>{`${formatDayMonthYear(yearStartDate)} to ${formatDayMonthYear(endDate)}`}</option>}</select></label>
+                <div className="text-xs font-medium text-gray-600">From<div className="mt-1 flex h-10 w-[9.5rem] items-center rounded-md border border-[#e8e1d5] bg-white px-3 text-sm text-gray-900">{formatDayMonthYear(yearStartDate)}</div></div>
+                <div className="text-xs font-medium text-gray-600">To<div className="mt-1 flex h-10 w-[9.5rem] items-center rounded-md border border-[#e8e1d5] bg-white px-3 text-sm text-gray-900">{formatDayMonthYear(endDate)}</div></div>
+                <label className="min-w-[10rem] text-xs font-medium text-gray-600">Outlet<select className="mt-1 h-10 w-full rounded-md border border-[#e8e1d5] bg-white px-3 text-sm" defaultValue={selectedPropertyId} name="property"><option value="">All outlets</option>{properties.map((property) => <option key={property.id} value={property.id}>{property.name}</option>)}</select></label>
+                <div className="ml-auto flex shrink-0 flex-nowrap gap-2"><Button className="whitespace-nowrap" type="submit">View</Button><ReportActionButton label="Print / PDF" target="print" /><ReportActionButton label="Excel" target="excel" /></div>
+              </div>
+            )}
+          </form>
 
       {tab === "overview" ? (
         <>
@@ -1080,6 +1093,7 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
       ) : null}
 
       {(tab === "profit-loss" || tab === "balance-sheet") && periodError ? <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">{periodError}. Please update the filters and click View.</p> : null}
+      {tab === "profit-loss" && !periodError ? <ReportHeading company={reportCompany(company).name} title="Profit & Loss Statement" startDate={pnlDates.startDate} endDate={pnlDates.endDate} scope={properties.find((property) => property.id === selectedPropertyId)?.name ?? "All outlets"} /> : null}
       {tab === "profit-loss" && !periodError ? (
         <ProfitLossStatement
           company={reportCompany(company)}
@@ -1091,6 +1105,7 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
           priorEndDate={pnlDates.priorEndDate}
           openRowKey={params.ledger}
           priorReport={priorReport}
+          comparison={reportView === "comparison"}
           propertyScope={properties.find((property) => property.id === selectedPropertyId)?.name ?? "All properties"}
           startDate={pnlDates.startDate}
         />
@@ -1098,15 +1113,17 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
 
       {tab === "balance-sheet" && balanceSnapshots && !periodError ? (
         <div className="space-y-5">
-          <BalanceSheetComparison company={reportCompany(company)} current={balanceSnapshots.current} prior={balanceSnapshots.prior} scope={properties.find((p) => p.id === selectedPropertyId)?.name ?? "All outlets / company"} />
+          <BalanceSheetComparison comparison={reportView === "comparison"} company={reportCompany(company)} current={balanceSnapshots.current} prior={balanceSnapshots.prior} scope={properties.find((p) => p.id === selectedPropertyId)?.name ?? "All outlets / company"} />
           {!selectedPropertyId ? <OutletBalanceTable outlets={properties.map(({id, name}) => ({id, name}))} entries={balanceSnapshots.current.rows.flatMap((row) => row.details.map((line) => ({propertyId: line.propertyId, section: row.section, label: row.label, amount: line.amount})))} date={endDate} /> : null}
         </div>
       ) : null}
 
+      {tab === "trial-balance" ? <ReportHeading company={reportCompany(company).name} title="Trial Balance" startDate={yearStartDate} endDate={endDate} scope={properties.find((property) => property.id === selectedPropertyId)?.name ?? "All outlets"} /> : null}
       {tab === "trial-balance" ? (
         <Card>
           <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div><CardTitle>Trial Balance</CardTitle><CardDescription>{dateLabel(yearStartDate)} to {dateLabel(endDate)} · audit control report showing debit and credit separately.</CardDescription></div>
+            <p className="text-sm text-gray-600">Audit control report showing debit and credit separately.</p>
+            <div className="flex shrink-0 flex-wrap gap-2">
             <FinancialPdfButton report={trialBalanceExport({
               company: reportCompany(company), startDate: yearStartDate, endDate,
               scope: properties.find((p) => p.id === selectedPropertyId)?.name ?? "All outlets / company",
@@ -1122,6 +1139,7 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
                 ["", "TOTAL", trialDebit.toFixed(2), trialCredit.toFixed(2), ""],
               ]}
             />
+            </div>
           </CardHeader>
           <CardContent className="space-y-4">
             {conversionRow ? <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"><strong>Conversion balance detected: {money(Math.abs(conversionDifference))}.</strong> The table shows it separately so the totals balance, but it is not hidden. Check prior opening balances and post the correct journal before giving the final report to your auditor.</div> : <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">Debit equals credit. The trial balance control is clear.</div>}
@@ -1603,6 +1621,8 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
       </div> : null}
 
       {tab === "ledger" ? <ChartOfAccountsManager accounts={accounts} /> : null}
+        </div>
+      </div>
     </section>
   );
 }

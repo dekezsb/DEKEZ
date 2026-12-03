@@ -28,5 +28,5 @@ export function CsvDownloadButton({
     URL.revokeObjectURL(url);
   }
 
-  return <Button onClick={download} type="button" variant="outline"><Download className="h-4 w-4" />{label}</Button>;
+  return <Button className="whitespace-nowrap" onClick={download} type="button" variant="outline"><Download className="h-4 w-4" />{label}</Button>;
 }

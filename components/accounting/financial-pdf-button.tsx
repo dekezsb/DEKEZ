@@ -12,6 +12,7 @@ export function FinancialPdfButton({ report }: { report: FinancialReportExport }
     setBusy(true); setError("");
     try {
       const { financialReportPdf } = await import("@/lib/accounting/financial-report-pdf");
+      const { financialStatementPdf } = await import("@/lib/accounting/financial-statement-pdf");
       const text = JSON.stringify(report);
       let unicodeFont: Uint8Array | undefined;
       if (/[^\x20-\x7e]/.test(text)) {
@@ -19,7 +20,7 @@ export function FinancialPdfButton({ report }: { report: FinancialReportExport }
         if (!response.ok) throw new Error("The report font could not be loaded. Please retry.");
         unicodeFont = new Uint8Array(await response.arrayBuffer());
       }
-      const { bytes } = await financialReportPdf(report, new Date(), unicodeFont);
+      const { bytes } = report.statement ? await financialStatementPdf(report, new Date(), unicodeFont) : await financialReportPdf(report, new Date(), unicodeFont);
       const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "application/pdf" }));
       const link = document.createElement("a");
       link.href = url;
@@ -31,8 +32,8 @@ export function FinancialPdfButton({ report }: { report: FinancialReportExport }
       setError(caught instanceof Error ? caught.message : "PDF could not be generated. Please retry.");
     } finally { setBusy(false); }
   }
-  return <div className="max-w-xl space-y-2">
-    <Button type="button" variant="outline" disabled={busy} onClick={download}>
+  return <div className="max-w-xl shrink-0 space-y-2">
+    <Button type="button" variant="outline" className="whitespace-nowrap" disabled={busy} onClick={download}>
       <Download aria-hidden="true" className="h-4 w-4" />{busy ? "Preparing PDF..." : report.warnings.length ? "Download draft PDF" : "Export PDF"}
     </Button>
     {report.warnings.length ? <div role="alert" className="text-xs text-amber-900"><strong>Review required — export is marked DRAFT.</strong>{report.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div> : null}
