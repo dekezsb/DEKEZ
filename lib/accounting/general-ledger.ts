@@ -1,3 +1,4 @@
+import { financialYearStart } from "./financial-year";
 // General Ledger core: pure functions only (no database access) so the
 // opening balance, running balance and drill-down rules can be tested alone.
 
@@ -153,10 +154,10 @@ export function glQuery(params: { account?: string; from: string; to: string }) 
   return query.toString();
 }
 
-/** Reads and validates the account/date filters. Defaults: this year to today (Malaysia time). */
+/** Reads and validates the account/date filters. Defaults: current financial year (1 July) to today (Malaysia time). */
 export function parseGlParams(params: { account?: string; from?: string; to?: string }, now: Date = new Date()) {
   const today = new Date(now.getTime() + 8 * 3_600_000).toISOString().slice(0, 10);
-  const from = isIsoDate(params.from) ? params.from : `${today.slice(0, 4)}-01-01`;
+  const from = isIsoDate(params.from) ? params.from : financialYearStart(today);
   const to = isIsoDate(params.to) ? params.to : today;
   const error = from > to ? "The start date is after the end date." : "";
   return { account: params.account?.trim() ?? "", from, to, error };

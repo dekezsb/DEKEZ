@@ -6,7 +6,9 @@ export function reportPeriod(month: string, period = "monthly", from?: string, t
   let end = index(month);
   let start = end;
   if (period === "yearly") {
-    start = Math.floor(end / 12) * 12;
+    // Financial year 1 July - 30 June: the year containing the chosen month.
+    const m = end % 12; // 0 = January
+    start = (m >= 6 ? end - (m - 6) : end - (m + 6));
     end = start + 11;
   } else if (period === "six-months") start = end - 5;
   else if (period === "custom") {
