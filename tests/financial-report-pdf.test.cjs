@@ -6,6 +6,7 @@ const load = require("./renovation-loader.cjs");
 const { PDFDocument } = require("pdf-lib");
 const { profitLossExport, balanceSheetExport, trialBalanceExport, reportCompany, reportMoney } = load("lib/accounting/financial-report-export.ts");
 const { financialReportPdf } = load("lib/accounting/financial-report-pdf.ts");
+const { financialStatementPdf } = load("lib/accounting/financial-statement-pdf.ts");
 const company = reportCompany({ name: "DEKEZ SDN BHD", registration_number: "202501054747 (1656153-U)" });
 const account = (id, code, system_key, report_group) => ({ id, code, system_key, report_group });
 const row = (key, label, amount) => ({ key, label, amount, details: [] });
@@ -108,8 +109,8 @@ test("PDFs are searchable A4 documents with metadata, safe multipage rows and Un
   const unicodeFont = new Uint8Array(fs.readFileSync("public/fonts/NotoSansSC-Regular.ttf"));
   const specs = [pnl(), balanceSheetExport(balanceInput), trialBalanceExport(trialInput)];
   const longSpec = pnl();
-  longSpec.rows.splice(1, 0, ...Array.from({ length: 70 }, (_, i) => ({
-    cells: [`TEST${i + 1}`, `Fictional layout test account ${i + 1} - a deliberately long description to verify account row wrapping without clipping`, "RM 0.00"],
+  longSpec.statement.lines.splice(1, 0, ...Array.from({ length: 70 }, (_, i) => ({
+    kind: "line", code: `TEST${i + 1}`, label: `Fictional layout test account ${i + 1} - a deliberately long description to verify account row wrapping without clipping`, values: [0],
   })));
   longSpec.filename = "layout-multipage-test.pdf";
   specs.push(longSpec);
@@ -120,7 +121,7 @@ test("PDFs are searchable A4 documents with metadata, safe multipage rows and Un
   if (output) fs.mkdirSync(output, { recursive: true });
   for (const spec of specs) {
     const before = JSON.stringify(spec);
-    const result = await financialReportPdf(spec, new Date("2026-10-20T06:00:00Z"), /[^\x20-\x7e]/.test(before) ? unicodeFont : undefined);
+    const result = await (spec.statement ? financialStatementPdf : financialReportPdf)(spec, new Date("2026-10-20T06:00:00Z"), /[^\x20-\x7e]/.test(before) ? unicodeFont : undefined);
     assert.equal(JSON.stringify(spec), before);
     const parsed = await PDFDocument.load(result.bytes);
     assert.equal(parsed.getPageCount(), result.pages);
@@ -141,7 +142,7 @@ test("export entrypoints are presentation only, authenticated screen snapshots, 
   const bsUi = fs.readFileSync("components/accounting/balance-sheet-comparison.tsx", "utf8");
   assert.match(page, /requireRole\(\["super_admin", "owner", "admin"\]/);
   assert.match(pnlUi, /report: currentReport, startDate, endDate, scope: propertyScope/);
-  assert.match(bsUi, /scope, rows: visibleRows/);
+  assert.match(bsUi, /scope, rows: statementRows/);
   assert.match(page, /rows: balancedTrialRows, debit: trialDebit, credit: trialCredit, conversionDifference/);
   for (const file of ["lib/accounting/financial-report-export.ts", "lib/accounting/financial-report-pdf.ts", "components/accounting/financial-pdf-button.tsx"]) {
     const source = fs.readFileSync(file, "utf8");
