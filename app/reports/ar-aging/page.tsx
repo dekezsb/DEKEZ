@@ -3,8 +3,9 @@ import { ArrowLeft, Printer } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { DateRangeChoice } from "@/components/accounting/date-range-choice";
 import { CsvDownloadButton } from "@/components/accounting/csv-download-button";
-import { arBucketKeys, arBucketLabels, arCsvRows, arQuery, arScopeNote, buildArAging, parseArParams, reconcileWithBalanceSheet, type ArAmounts } from "@/lib/accounting/ar-aging";
+import { arBucketKeys, arBucketLabels, arCsvRows, arQuery, arScopeNote, arToday, buildArAging, parseArParams, reconcileWithBalanceSheet, type ArAmounts } from "@/lib/accounting/ar-aging";
 import { loadArAging } from "@/lib/accounting/ar-aging-data";
 import { reportCompany } from "@/lib/accounting/financial-report-export";
 import { voucherPageContext } from "@/lib/accounting/voucher-page-data";
@@ -21,7 +22,8 @@ function AmountCells({ amounts, bold }: { amounts: ArAmounts; bold?: boolean }) 
 }
 
 export default async function ArAgingPage({ searchParams }: { searchParams: SearchParams }) {
-  const params = parseArParams(await searchParams);
+  const search = await searchParams;
+  const params = parseArParams(search);
   const { company, supabase, properties } = await voucherPageContext();
   const propertyId = properties.some((property) => property.id === params.property) ? params.property : "";
   const data = params.error ? null : await loadArAging(supabase, company.id, properties, params.asAt, propertyId || null);
@@ -53,7 +55,7 @@ export default async function ArAgingPage({ searchParams }: { searchParams: Sear
         </CardHeader>
         <CardContent>
           <form className="grid gap-3 sm:grid-cols-4" method="get">
-            <label className="text-sm">As at<input className="mt-1 block h-10 w-full rounded-md border border-[#d7dde5] px-2" defaultValue={params.asAt} name="asAt" required type="date" /></label>
+            <DateRangeChoice range={search.range} asAt={params.asAt} className="sm:col-span-4" customLabel="Specific date" kind="asAt" today={arToday()} />
             <label className="text-sm sm:col-span-2">Property
               <select className="mt-1 block h-10 w-full rounded-md border border-[#d7dde5] bg-white px-2" defaultValue={propertyId} name="property">
                 <option value="">All properties</option>

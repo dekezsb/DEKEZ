@@ -3,6 +3,7 @@ import { ArrowLeft, Printer } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { DateRangeChoice } from "@/components/accounting/date-range-choice";
 import { CsvDownloadButton } from "@/components/accounting/csv-download-button";
 import { activeAccounts, buildAccountLedger, glCsvRows, glQuery, glScopeNote, glSourceLabels, parseGlParams } from "@/lib/accounting/general-ledger";
 import { loadGeneralLedger } from "@/lib/accounting/general-ledger-data";
@@ -12,7 +13,8 @@ type SearchParams = Promise<Record<string, string | undefined>>;
 const money = (value: number) => value.toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export default async function GeneralLedgerPage({ searchParams }: { searchParams: SearchParams }) {
-  const params = parseGlParams(await searchParams);
+  const search = await searchParams;
+  const params = parseGlParams(search);
   const { company, supabase } = await voucherPageContext();
   const { accounts, lines } = params.error ? { accounts: [], lines: [] } : await loadGeneralLedger(supabase, company.id, params.to);
   const selected = accounts.find((account) => account.id === params.account);
@@ -48,8 +50,7 @@ export default async function GeneralLedgerPage({ searchParams }: { searchParams
                 {accounts.map((account) => <option key={account.id} value={account.id}>{account.code} {account.name}</option>)}
               </select>
             </label>
-            <label className="text-sm">From<input className="mt-1 block h-10 w-full rounded-md border border-[#d7dde5] px-2" defaultValue={params.from} name="from" type="date" /></label>
-            <label className="text-sm">To<input className="mt-1 block h-10 w-full rounded-md border border-[#d7dde5] px-2" defaultValue={params.to} name="to" type="date" /></label>
+            <DateRangeChoice range={search.range} className="sm:col-span-4" from={params.from} kind="range" to={params.to} today={new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10)} />
             <div className="sm:col-span-4"><Button type="submit">Show ledger</Button></div>
           </form>
           {params.error ? <p className="mt-3 text-sm text-red-700">{params.error}</p> : null}

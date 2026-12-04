@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { DateRangeChoice } from "@/components/accounting/date-range-choice";
 import { CsvDownloadButton } from "@/components/accounting/csv-download-button";
 import { VoucherForm } from "@/components/accounting/voucher-form";
 import { loadVoucherRegister } from "@/lib/accounting/voucher-data";
@@ -65,11 +66,10 @@ export default async function VouchersPage({ searchParams }: { searchParams: Sea
               <Button asChild variant="outline"><Link href={`/reports/vouchers/print?list=1${listQuery ? `&${listQuery}` : ""}`} target="_blank"><Printer className="h-4 w-4" />Print / PDF list</Link></Button>
             </div>
           </div>
-          <form className="grid gap-2 md:grid-cols-7" method="get">
+          <form className="grid gap-2 md:grid-cols-5" method="get">
             <select className="h-10 rounded-md border border-[#d7dde5] bg-white px-2 text-sm" defaultValue={params.type ?? ""} name="type"><option value="">All types</option><option value="PV">Payment (PV)</option><option value="RV">Receipt (RV)</option><option value="JV">Journal (JV)</option></select>
             <select className="h-10 rounded-md border border-[#d7dde5] bg-white px-2 text-sm" defaultValue={params.status ?? ""} name="status"><option value="">All statuses</option><option value="posted">Posted</option><option value="amended">Amended</option><option value="voided">Voided</option></select>
-            <input aria-label="From date" className="h-10 rounded-md border border-[#d7dde5] px-2 text-sm" defaultValue={params.from ?? ""} name="from" type="date" />
-            <input aria-label="To date" className="h-10 rounded-md border border-[#d7dde5] px-2 text-sm" defaultValue={params.to ?? ""} name="to" type="date" />
+            <DateRangeChoice range={params.range} allowAll className="md:col-span-5" from={params.from} kind="range" to={params.to} today={today()} />
             <select className="h-10 rounded-md border border-[#d7dde5] bg-white px-2 text-sm" defaultValue={params.property ?? ""} name="property"><option value="">All properties</option>{properties.map((property) => <option key={property.id} value={property.id}>{property.name}</option>)}</select>
             <input className="h-10 rounded-md border border-[#d7dde5] px-2 text-sm" defaultValue={params.q ?? ""} name="q" placeholder="Search no., payee, amount" />
             <div className="flex gap-2"><Button type="submit">Filter</Button><Button asChild variant="ghost"><Link href="/reports/vouchers">Clear</Link></Button></div>
