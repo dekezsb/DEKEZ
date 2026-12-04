@@ -48,6 +48,7 @@ import { financialYearStart, financialYearEnd, financialYearOptions, formatDayMo
 import { ReportHeading } from "@/components/accounting/report-heading";
 import { ReportNav } from "@/components/accounting/report-nav";
 import { ReportActionButton } from "@/components/accounting/report-actions";
+import { OverviewBranchPnl } from "@/components/accounting/overview-branch-pnl";
 import { PnlPeriodFields } from "@/components/accounting/pnl-period-fields";
 import { reportPeriod } from "@/lib/accounting/report-period";
 import { ReconciliationSubmitButton } from "@/components/accounting/reconciliation-submit-button";
@@ -289,7 +290,9 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
   if (!company) return <p className="text-sm text-gray-600">Set up a company before opening Accounting.</p>;
 
   const supabase = await createClient();
-  const selectedMonth = validMonth(params.month) ?? new Date().toISOString().slice(0, 7);
+  const tab = ["overview", "profit-loss", "balance-sheet", "trial-balance", "bank", "bank-history", "journal", "ledger"].includes(params.tab ?? "") ? params.tab ?? "overview" : "overview";
+  // The overview uses only the branch P&L filter (bmonth / bperiod). Other tabs use month / period on their own page.
+  const selectedMonth = validMonth(tab === "overview" ? (params.bmonth ?? params.month) : params.month) ?? new Date().toISOString().slice(0, 7);
   const startDate = `${selectedMonth}-01`;
   let endDate = monthEnd(selectedMonth);
   let yearStartDate = financialYearStart(endDate);
@@ -297,27 +300,44 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
   const properties = (await getProperties()).filter((property) => property.company_id === company.id);
   const propertyIds = properties.map((property) => property.id);
   const selectedPropertyId = properties.some((property) => property.id === params.property) ? params.property ?? "" : "";
-  const tab = ["overview", "profit-loss", "balance-sheet", "trial-balance", "bank", "bank-history", "journal", "ledger"].includes(params.tab ?? "") ? params.tab ?? "overview" : "overview";
   const bankFlow: "credit" | "debit" = params.bankFlow === "debit" ? "debit" : "credit";
-  const period = ["monthly", "six-months", "yearly", "custom"].includes(params.period ?? "") ? params.period! : (tab === "profit-loss" || tab === "balance-sheet" ? "yearly" : "monthly");
+  // Monthly / Yearly (Dekez financial year, 1 Jul - 30 Jun) on every financial report.
+  const periodTab = tab === "profit-loss" || tab === "balance-sheet" || tab === "overview" || tab === "trial-balance";
+  const allowedPeriods = tab === "overview" || tab === "trial-balance" ? ["monthly", "yearly"] : ["monthly", "six-months", "yearly", "custom"];
+  const requestedPeriod = tab === "overview" && (params.bperiod === "monthly" || params.bperiod === "yearly") ? params.bperiod : params.period;
+  const period = allowedPeriods.includes(requestedPeriod ?? "") ? requestedPeriod! : (tab === "profit-loss" || tab === "balance-sheet" ? "yearly" : "monthly");
   const comparison = params.comparison === "last-year" ? "last-year" : "previous";
   const reportView: "single" | "comparison" = params.view === "comparison" ? "comparison" : "single";
   let pnlDates = reportPeriod(selectedMonth);
   let periodError = "";
-  if (tab === "profit-loss" || tab === "balance-sheet") {
+  if (periodTab) {
     try { pnlDates = reportPeriod(selectedMonth, period, params.from, params.to, comparison); }
     catch (error) { periodError = error instanceof Error ? error.message : "Invalid reporting period"; }
   }
-  if (tab === "balance-sheet") {
+  if (tab === "balance-sheet" || tab === "overview" || tab === "trial-balance") {
     endDate = pnlDates.endDate;
     yearStartDate = financialYearStart(endDate);
   }
 
 
+  // Branch P&L on the overview needs line details (detail.propertyId) to split by branch;
+  // the monthly overview report above stays light and loads none.
+  const branchMonth = validMonth(params.bmonth) ?? selectedMonth;
+  // Monthly or Yearly (financial year 1 Jul - 30 Jun); follows the overview choice until changed.
+  const branchScope: "monthly" | "yearly" = params.bperiod === "monthly" || params.bperiod === "yearly" ? params.bperiod : period === "yearly" ? "yearly" : "monthly";
+  const branchId = properties.some((property) => property.id === params.bbranch) ? params.bbranch ?? "" : "";
+  const branchDates = reportPeriod(branchMonth, branchScope);
+  const branchStart = branchDates.startDate;
+  const branchEnd = branchDates.endDate;
+  const branchPromise = tab === "overview"
+    ? getProfitLossReport(supabase, { companyId: company.id, startDate: branchStart, endDate: branchEnd, propertyId: branchId || null, includeDetails: true })
+      .then((report) => ({ report, error: undefined as string | undefined }), (error: unknown) => ({ report: null, error: error instanceof Error ? error.message : "Branch Profit & Loss could not be loaded." }))
+    : null;
+
   const loadPlan = reportLoadPlan(tab);
   const [currentReport, priorReport, yearToDateReport, bankAccountsResult, statementsResult, accountsResult, candidates, liabilitiesResult, journalEntriesResult, depositPaymentsResult, reconciliationRulesResult, manualBalanceTransactionsResult, workingStatementIds, historicalClassificationsResult] = await Promise.all([
-    loadProfitComparison(loadPlan.profitComparison, () => getProfitLossReport(supabase, { companyId: company.id, startDate: tab === "profit-loss" ? pnlDates.startDate : startDate, endDate: tab === "profit-loss" ? pnlDates.endDate : endDate, propertyId: selectedPropertyId || null, includeDetails: tab === "profit-loss" })),
-    loadProfitComparison(loadPlan.profitComparison, () => getProfitLossReport(supabase, { companyId: company.id, startDate: tab === "profit-loss" ? pnlDates.priorStartDate : priorDates.startDate, endDate: tab === "profit-loss" ? pnlDates.priorEndDate : priorDates.endDate, propertyId: selectedPropertyId || null })),
+    loadProfitComparison(loadPlan.profitComparison, () => getProfitLossReport(supabase, { companyId: company.id, startDate: tab === "profit-loss" || tab === "overview" ? pnlDates.startDate : startDate, endDate: tab === "profit-loss" || tab === "overview" ? pnlDates.endDate : endDate, propertyId: selectedPropertyId || null, includeDetails: tab === "profit-loss" })),
+    loadProfitComparison(loadPlan.profitComparison, () => getProfitLossReport(supabase, { companyId: company.id, startDate: tab === "profit-loss" || tab === "overview" ? pnlDates.priorStartDate : priorDates.startDate, endDate: tab === "profit-loss" || tab === "overview" ? pnlDates.priorEndDate : priorDates.endDate, propertyId: selectedPropertyId || null })),
     getProfitLossReport(supabase, { companyId: company.id, startDate: yearStartDate, endDate, propertyId: selectedPropertyId || null, includeDetails: tab === "balance-sheet" }),
     supabase.from("bank_accounts").select("id, name, bank_name, account_number, account_number_last4, opening_balance, opening_balance_date, is_active, accounting_account_id, accounting_accounts(code, name)").eq("company_id", company.id).eq("is_active", true).order("name"),
     // "*" keeps this read working before merged_into_statement_id is migrated; grouping then falls back to month.
@@ -334,6 +354,7 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
     // continues to come from its existing statements, never from these rows.
     allReportRows(createAdminClient().from("historical_bank_credit_classifications").select("id, statement_line_id, account_id, amount, classification_date, original_bank_date, reference_number, description").eq("company_id", company.id).lte("classification_date", endDate)),
   ]);
+  const branchResult = branchPromise ? await branchPromise : null;
 
   const bankAccounts = bankAccountsResult.data ?? [];
   if (tab === "balance-sheet" && [bankAccountsResult, statementsResult, accountsResult, journalEntriesResult, depositPaymentsResult, liabilitiesResult].some((result) => result.error)) throw new Error("Unable to load all Balance Sheet sources. Please retry; partial balances are not shown.");
@@ -1037,10 +1058,11 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
       <div className="grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
         <ReportNav active={tab} month={selectedMonth} property={selectedPropertyId} statement={selectedStatementId} />
         <div className="min-w-0 space-y-6">
+          {tab !== "overview" ? (
           <form className="rounded-lg border border-[#e8e1d5] bg-[#fffdf8] p-4 print:hidden" method="get">
             <input name="tab" type="hidden" value={tab} />
-            {(tab === "profit-loss" || tab === "balance-sheet") ? (
-              <PnlPeriodFields key={`${period}-${selectedMonth}-${params.from}-${params.to}-${comparison}-${reportView}`} period={period} month={selectedMonth} from={params.from} to={params.to} comparison={comparison} view={reportView} fyOptions={financialYearOptions(pnlDates.endDate, 4, 1, pnlDates.endDate)} fyFrom={pnlDates.startDate} fyTo={pnlDates.endDate}>
+            {periodTab ? (
+              <PnlPeriodFields periods={tab === "trial-balance" ? ["monthly", "yearly"] : undefined} showComparison={tab === "profit-loss" || tab === "balance-sheet"} key={`${period}-${selectedMonth}-${params.from}-${params.to}-${comparison}-${reportView}`} period={period} month={selectedMonth} from={params.from} to={params.to} comparison={comparison} view={reportView} fyOptions={financialYearOptions(pnlDates.endDate, 4, 1, pnlDates.endDate)} fyFrom={pnlDates.startDate} fyTo={pnlDates.endDate}>
                 <label className="min-w-[10rem] text-xs font-medium text-gray-600">Outlet<select className="mt-1 h-10 w-full rounded-md border border-[#e8e1d5] bg-white px-3 text-sm" defaultValue={selectedPropertyId} name="property"><option value="">All outlets</option>{properties.map((property) => <option key={property.id} value={property.id}>{property.name}</option>)}</select></label>
                 <div className="ml-auto flex shrink-0 flex-nowrap gap-2"><Button className="whitespace-nowrap" type="submit">View</Button><ReportActionButton label="Print / PDF" target="print" /><ReportActionButton label="Excel" target="excel" /></div>
               </PnlPeriodFields>
@@ -1054,6 +1076,7 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
               </div>
             )}
           </form>
+          ) : null}
 
       {tab === "overview" ? (
         <>
@@ -1073,13 +1096,13 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
 
           <div className="grid gap-5 xl:grid-cols-[1.45fr_0.55fr]">
             <Card>
-              <CardHeader><CardTitle>Monthly Profit &amp; Loss</CardTitle><CardDescription>Income is recognised when invoiced; verified company expenses use the bill date.</CardDescription></CardHeader>
+              <CardHeader><CardTitle>{period === "yearly" ? "Yearly" : "Monthly"} Profit &amp; Loss</CardTitle><CardDescription>{period === "yearly" ? `Financial year ${formatDayMonthYear(pnlDates.startDate)} to ${formatDayMonthYear(pnlDates.endDate)}. ` : ""}Income is recognised when invoiced; verified company expenses use the bill date.</CardDescription></CardHeader>
               <CardContent>
                 <Table><TableHeader><TableRow><TableHead>Account</TableHead><TableHead className="text-right">Current</TableHead><TableHead className="text-right">Previous</TableHead><TableHead className="text-right">Change</TableHead></TableRow></TableHeader><TableBody>
                   {Array.from(mergedRows.values()).slice(0, 8).map((row) => <TableRow key={row.label}><TableCell>{row.label}</TableCell><TableCell className="text-right font-medium">{money(row.current)}</TableCell><TableCell className="text-right">{money(row.previous)}</TableCell><TableCell className={`text-right font-medium ${differenceClass(row.current - row.previous)}`}>{money(row.current - row.previous)}</TableCell></TableRow>)}
                   <TableRow className="bg-gray-50"><TableCell className="font-semibold">Net profit</TableCell><TableCell className="text-right font-semibold">{money(currentReport.netProfit)}</TableCell><TableCell className="text-right font-semibold">{money(priorReport.netProfit)}</TableCell><TableCell className={`text-right font-semibold ${differenceClass(currentReport.netProfit - priorReport.netProfit)}`}>{money(currentReport.netProfit - priorReport.netProfit)}</TableCell></TableRow>
                 </TableBody></Table>
-                <Button asChild className="mt-4" variant="outline"><Link href={tabHref("profit-loss", selectedMonth, selectedPropertyId)}>Open full P&amp;L</Link></Button>
+                <Button asChild className="mt-4" variant="outline"><Link href={`${tabHref("profit-loss", selectedMonth, selectedPropertyId)}&period=${period}`}>Open full P&amp;L</Link></Button>
               </CardContent>
             </Card>
             <Card>
@@ -1089,17 +1112,29 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
               </CardContent>
             </Card>
           </div>
+          <OverviewBranchPnl
+            company={reportCompany(company)}
+            report={branchResult?.report ?? null}
+            error={branchResult?.error}
+            outlets={properties.map(({ id, name }) => ({ id, name }))}
+            month={branchMonth}
+            scope={branchScope}
+            fyOptions={financialYearOptions(branchEnd, 4, 1, branchEnd)}
+            branchId={branchId}
+            startDate={branchStart}
+            endDate={branchEnd}
+            hidden={{ tab: "overview", month: selectedMonth, period, ...(selectedPropertyId ? { property: selectedPropertyId } : {}) }}
+          />
         </>
       ) : null}
 
-      {(tab === "profit-loss" || tab === "balance-sheet") && periodError ? <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">{periodError}. Please update the filters and click View.</p> : null}
+      {periodTab && periodError ? <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">{periodError}. Please update the filters and click View.</p> : null}
       {tab === "profit-loss" && !periodError ? <ReportHeading company={reportCompany(company).name} title="Profit & Loss Statement" startDate={pnlDates.startDate} endDate={pnlDates.endDate} scope={properties.find((property) => property.id === selectedPropertyId)?.name ?? "All outlets"} /> : null}
       {tab === "profit-loss" && !periodError ? (
         <ProfitLossStatement
           company={reportCompany(company)}
           accounts={accounts}
           currentReport={currentReport}
-          outlets={!selectedPropertyId ? properties.map(({ id, name }) => ({ id, name })) : undefined}
           endDate={pnlDates.endDate}
           priorStartDate={pnlDates.priorStartDate}
           priorEndDate={pnlDates.priorEndDate}
