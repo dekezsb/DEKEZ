@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { AppShell } from "@/components/app-shell";
 import { LanguageProvider } from "@/components/language-provider";
 import { getOptionalUserAccess } from "@/lib/auth/session";
@@ -8,12 +8,31 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "DEKEZ",
   description: "DEKEZ Rental Management System",
+  applicationName: "DEKEZ",
   icons: {
     icon: "/dekez-logo.jpg",
+    apple: [
+      { url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
+    ],
+  },
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black",
+    title: "DEKEZ",
+  },
+  other: {
+    "mobile-web-app-capable": "yes",
   },
   verification: {
     google: "7PpoMmV8dXKBvol2cbJtvCBvnMbq2ZjITgpi7Oadc10",
   },
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  themeColor: "#000000",
 };
 
 export default function RootLayout({
