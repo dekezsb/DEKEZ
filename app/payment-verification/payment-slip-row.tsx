@@ -50,13 +50,13 @@ export function PaymentSlipRow({ row, paymentMethod, paymentNote, canCorrectPurp
       <fieldset disabled={busy}>{row.otherPayment && row.status !== "verified"
         ? <OtherPaymentReview submissionId={row.submissionId} status={row.status} tenantName={row.tenantName}
             propertyName={row.propertyName} roomName={row.roomName} amountSubmitted={row.amountSubmitted}
-            typeLabel={row.otherPayment.typeLabel} paymentMethod={paymentMethod} referenceNumber={reference}
+            amountSubmittedValue={row.amountSubmittedValue} typeLabel={row.otherPayment.typeLabel} paymentMethod={paymentMethod} referenceNumber={reference}
             rejectionReason={row.rejectionReason} errorMessages={errorMessages}
             onReferenceMissing={() => { setMessage("Please enter bank code."); setFailed(true); setEditing(true); input.current?.focus(); }} />
         : row.needsRentLink
         ? <OtherPaymentReview submissionId={row.submissionId} status={row.status} tenantName={row.tenantName}
             propertyName={row.propertyName} roomName={row.roomName} amountSubmitted={row.amountSubmitted}
-            typeLabel="Monthly rent (no invoice yet)" paymentMethod={paymentMethod} referenceNumber={reference}
+            amountSubmittedValue={row.amountSubmittedValue} typeLabel="Monthly rent (no invoice yet)" paymentMethod={paymentMethod} referenceNumber={reference}
             rejectionReason={row.rejectionReason} errorMessages={errorMessages} variant="unlinked-rent"
             onReferenceMissing={() => { setMessage("Please enter bank code."); setFailed(true); setEditing(true); input.current?.focus(); }} />
         : <PaymentRecordActions {...row} inline paymentMethod={paymentMethod} referenceNumber={reference}

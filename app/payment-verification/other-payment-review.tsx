@@ -4,6 +4,7 @@ import { Loader2 } from "lucide-react";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { OTHER_PAYMENT_COLLECT_METHOD } from "@/lib/payments/other-payment";
 import {
   bankReferenceRequired,
   usableBankReference,
@@ -22,6 +23,7 @@ export type OtherPaymentReviewProps = {
   propertyName: string;
   roomName: string;
   amountSubmitted: string;
+  amountSubmittedValue?: number;
   typeLabel: string;
   paymentMethod: string;
   referenceNumber: string;
@@ -43,6 +45,7 @@ export function OtherPaymentReview({
   propertyName,
   roomName,
   amountSubmitted,
+  amountSubmittedValue,
   typeLabel,
   paymentMethod,
   referenceNumber,
@@ -57,6 +60,8 @@ export function OtherPaymentReview({
   const [rentBills, setRentBills] = useState<OtherPaymentRentBillOption[] | null>(null);
   const [rentBillId, setRentBillId] = useState("");
   const router = useRouter();
+  const collectOnSite = paymentMethod === OTHER_PAYMENT_COLLECT_METHOD;
+  const needsCollectedAmount = !(Number(amountSubmittedValue ?? 0) > 0);
 
   async function openRentPicker() {
     setError("");
@@ -156,29 +161,49 @@ export function OtherPaymentReview({
       {mode === "verify" ? (
         <div className="mt-3 w-[min(32rem,80vw)] rounded-lg border bg-white p-4">
           <h2 className="text-base font-semibold text-gray-950">
-            Confirm this other payment has been received?
+            {collectOnSite
+              ? "Confirm the team has collected this fee on site?"
+              : "Confirm this other payment has been received?"}
           </h2>
           <div className="mt-3 grid gap-2 text-sm text-gray-600 sm:grid-cols-2">
             <p>Tenant: <span className="font-medium text-gray-950">{tenantName}</span></p>
             <p>Room: <span className="font-medium text-gray-950">{propertyName} / {roomName}</span></p>
             <p>Type: <span className="font-medium text-gray-950">{typeLabel}</span></p>
             <p>Amount: <span className="font-medium text-gray-950">{amountSubmitted}</span></p>
-            <p className="sm:col-span-2">Bank code: <span className="font-medium text-gray-950">{referenceNumber || "-"}</span></p>
+            {collectOnSite ? (
+              <p className="sm:col-span-2">Collection: <span className="font-medium text-gray-950">On site — no bank slip</span></p>
+            ) : (
+              <p className="sm:col-span-2">Bank code: <span className="font-medium text-gray-950">{referenceNumber || "-"}</span></p>
+            )}
           </div>
           <p className="mt-3 rounded-md bg-sky-50 px-3 py-2 text-xs text-sky-900">
-            This is recorded as a separate payment. It does not pay or change any
-            monthly rent invoice. If this slip is really rent, press Cancel and use
-            &quot;This is monthly rent&quot;.
+            {collectOnSite
+              ? "This is a tenant request, not a bank-slip payment. Confirm only after the maintenance team has attended and collected the fee. It does not pay any monthly rent invoice."
+              : "This is recorded as a separate payment. It does not pay or change any monthly rent invoice. If this slip is really rent, press Cancel and use &quot;This is monthly rent&quot;."}
           </p>
           <form action={submit} className="mt-4 space-y-3">
             <input name="submissionId" type="hidden" value={submissionId} />
             <input name="decision" type="hidden" value="verified" />
             <input name="bankReference" type="hidden" value={referenceNumber} />
+            {needsCollectedAmount ? (
+              <label className="block">
+                <span className="text-sm font-medium text-gray-800">Amount collected (RM)</span>
+                <input
+                  className="mt-2 h-10 w-full rounded-md border border-[#d7dde5] bg-white px-3 text-sm"
+                  inputMode="decimal"
+                  min="0.01"
+                  name="amountCollected"
+                  required
+                  step="0.01"
+                  type="number"
+                />
+              </label>
+            ) : null}
             {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
             <div className="flex justify-end gap-2">
               <Button disabled={busy} type="button" variant="outline" onClick={() => setMode("")}>Cancel</Button>
               <Button disabled={busy} type="submit">
-                {busy ? <><Loader2 className="h-4 w-4 animate-spin" />Verifying…</> : "Confirm payment received"}
+                {busy ? <><Loader2 className="h-4 w-4 animate-spin" />Verifying…</> : collectOnSite ? "Confirm fee collected" : "Confirm payment received"}
               </Button>
             </div>
           </form>

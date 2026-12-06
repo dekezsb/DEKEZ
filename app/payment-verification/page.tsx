@@ -102,6 +102,8 @@ const errorMessages: Record<string, string> = {
   reservation_first: "This payment belongs to a room reservation. Its slip is saved. Request actual check-in from Reservations and approve the tenant before applying this payment to a rental invoice.",
   identity_first:
     "Approve the tenant check-in first, then verify this payment against its invoice.",
+  other_payment_amount:
+    "Enter the amount collected on site, then confirm.",
   other_payment_review:
     "This is an Other payment (key replacement, top-up, deposit balance or other). Use its own Verify / Reject buttons. Do not apply it as monthly rent.",
   proof_needs_invoice:

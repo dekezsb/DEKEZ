@@ -124,8 +124,10 @@ export async function reviewOtherPaymentInline(
   if (!isOtherPaymentType(current.payment_type)) return fail("other_payment_review");
   const type = current.payment_type;
   const category = otherPaymentCategory(type);
-  const amount = Number(current.amount ?? 0);
-  if (!(amount > 0)) return fail("other_payment_review");
+  const submittedAmount = Number(current.amount ?? 0);
+  const collectedAmount = Number(textValue(formData, "amountCollected") || "");
+  const amount = submittedAmount > 0 ? submittedAmount : collectedAmount;
+  if (!(amount > 0)) return fail("other_payment_amount");
 
   let reference: string | null;
   try {
@@ -288,6 +290,7 @@ export async function reviewOtherPaymentInline(
       verified_by: user.id,
       verified_at: reviewedAt,
       rejection_reason: null,
+      amount,
       updated_at: reviewedAt,
     })
     .eq("id", current.id)
