@@ -479,7 +479,15 @@ async function loadConvertibleSubmission(
     )
     .eq("id", submissionId)
     .maybeSingle();
-  if (!current || !isOtherPaymentSubmission(current)) return { error: "review" };
+  const unlinkedRent = Boolean(
+    current && current.bill_type === "monthly_rent" && !current.rent_bill_id,
+  );
+  if (
+    !current ||
+    (!isOtherPaymentSubmission(current) && !unlinkedRent)
+  ) {
+    return { error: "review" };
+  }
   if (!(await getProperties()).some((p) => p.id === current.property_id)) {
     return { error: "review" };
   }
@@ -622,7 +630,9 @@ export async function convertOtherPaymentToRent(
   const reviewedAt = new Date().toISOString();
   const bankInDate = reviewedAt.slice(0, 10);
   const targetMonth = String(target.bill_month).slice(0, 10);
-  const summary = `Changed from Other payment (${otherPaymentTypeLabel(current.payment_type)}) to monthly rent for ${targetMonth.slice(0, 7)} (${target.invoice_number ?? target.id}) by management on ${bankInDate}.`;
+  const summary = isOtherPaymentSubmission(current)
+    ? `Changed from Other payment (${otherPaymentTypeLabel(current.payment_type)}) to monthly rent for ${targetMonth.slice(0, 7)} (${target.invoice_number ?? target.id}) by management on ${bankInDate}.`
+    : `Linked pending rent slip to ${targetMonth.slice(0, 7)} (${target.invoice_number ?? target.id}) by management on ${bankInDate}.`;
   const note = [current.payment_note ?? "", summary].filter(Boolean).join("\n");
   const previousStatus = current.verification_status;
 
@@ -642,7 +652,7 @@ export async function convertOtherPaymentToRent(
       updated_at: reviewedAt,
     })
     .eq("id", current.id)
-    .eq("bill_type", "other_payment")
+    .eq("bill_type", current.bill_type)
     .eq("verification_status", previousStatus)
     .is("rent_bill_id", null)
     .select("id")

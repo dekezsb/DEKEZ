@@ -28,6 +28,8 @@ export type OtherPaymentReviewProps = {
   rejectionReason?: string | null;
   errorMessages: Record<string, string>;
   onReferenceMissing?: () => void;
+  /** unlinked-rent: a monthly rent slip with no invoice yet. */
+  variant?: "other" | "unlinked-rent";
 };
 
 /**
@@ -47,6 +49,7 @@ export function OtherPaymentReview({
   rejectionReason,
   errorMessages,
   onReferenceMissing,
+  variant = "other",
 }: OtherPaymentReviewProps) {
   const [mode, setMode] = useState<"" | "verify" | "reject" | "rent">("");
   const [busy, setBusy] = useState(false);
@@ -107,6 +110,7 @@ export function OtherPaymentReview({
         </p>
       ) : null}
       <div className="grid gap-2">
+        {variant === "other" ? (
         <Button
           size="sm"
           type="button"
@@ -124,15 +128,16 @@ export function OtherPaymentReview({
         >
           Verify
         </Button>
+        ) : null}
         <Button
           size="sm"
           type="button"
-          variant="outline"
+          variant={variant === "unlinked-rent" ? "default" : "outline"}
           onClick={() => void openRentPicker()}
         >
-          This is monthly rent
+          {variant === "unlinked-rent" ? "Link to rent invoice" : "This is monthly rent"}
         </Button>
-        {status !== "rejected" ? (
+        {variant === "other" && status !== "rejected" ? (
           <Button
             className="border-red-200 text-red-700 hover:bg-red-50"
             size="sm"
@@ -182,7 +187,9 @@ export function OtherPaymentReview({
 
       {mode === "rent" ? (
         <div className="mt-3 w-[min(32rem,80vw)] rounded-lg border bg-white p-4">
-          <h2 className="text-base font-semibold text-gray-950">Change this slip to monthly rent?</h2>
+          <h2 className="text-base font-semibold text-gray-950">
+            {variant === "unlinked-rent" ? "Link this slip to a rent invoice?" : "Change this slip to monthly rent?"}
+          </h2>
           <p className="mt-2 text-sm text-gray-600">
             {tenantName}, {propertyName} / {roomName}, {amountSubmitted}. Choose the rent
             invoice this slip pays. The slip moves to that invoice and goes back to Awaiting.
@@ -216,7 +223,7 @@ export function OtherPaymentReview({
             {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
             <div className="flex justify-end gap-2">
               <Button disabled={busy} type="button" variant="outline" onClick={() => setMode("")}>Cancel</Button>
-              <Button disabled={busy || !rentBillId} type="submit">{busy ? "Changing…" : "Change to monthly rent"}</Button>
+              <Button disabled={busy || !rentBillId} type="submit">{busy ? "Saving…" : variant === "unlinked-rent" ? "Link to invoice" : "Change to monthly rent"}</Button>
             </div>
           </form>
         </div>
