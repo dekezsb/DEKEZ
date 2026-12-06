@@ -19,7 +19,9 @@ import {
   Wrench,
 } from "lucide-react";
 import { createMaintenanceTicket } from "@/app/maintenance/actions";
+import { submitOtherPayment } from "@/app/other-payments/actions";
 import { uploadMonthlyPaymentProof } from "@/app/payments/actions";
+import { OtherPaymentForm } from "@/components/tenant/other-payment-form";
 import {
   isOtherPaymentSubmission,
   otherPaymentTypeLabel,
@@ -462,7 +464,54 @@ export function TenantHome({ data }: { data: NonNullable<TenantPortalData> }) {
       ) : null}
 
       <PaymentForm data={data} />
+      <OtherPaymentCard data={data} />
     </section>
+  );
+}
+
+function OtherPaymentCard({ data }: { data: NonNullable<TenantPortalData> }) {
+  const pending = data.submissions.filter(
+    (submission) =>
+      isOtherPaymentSubmission(submission) &&
+      submission.verification_status === "pending_verification",
+  );
+
+  return (
+    <Card className="border-[#d8c28c]" id="other-payment">
+      <CardHeader>
+        <CardTitle>Other Payment</CardTitle>
+        <CardDescription>
+          Request help for a lost key, an electricity top-up, a deposit balance
+          or another charge. Just press the button — do not upload a bank slip
+          here. Our maintenance team will come and collect the fee (lost key:
+          RM50).
+          <span className="mt-1 block">
+            Tekan butang sahaja — jangan muat naik slip bank di sini. Pasukan
+            kami akan datang dan kutip caj (kunci hilang: RM50).
+          </span>
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {pending.length ? (
+          <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            You already have {pending.length === 1 ? "a request" : `${pending.length} requests`} waiting.
+            Our team will follow up. You do not need to press the same button again.
+          </div>
+        ) : null}
+        <OtherPaymentForm
+          action={submitOtherPayment}
+          mode="tenant"
+          tenancies={data.tenancies.map((tenancy) => ({
+            id: tenancy.id,
+            label: `${tenancy.propertyName} / ${tenancy.roomName}`,
+            hasMeterTopUp: hasElectricityTopUpAccess({
+              provider: tenancy.electricityMeter?.provider,
+              hasElectricityMeter: Boolean(tenancy.electricityMeter),
+            }),
+          }))}
+        />
+      </CardContent>
+    </Card>
   );
 }
 
