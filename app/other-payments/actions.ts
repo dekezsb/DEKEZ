@@ -6,9 +6,13 @@ import { requireRole } from "@/lib/auth/session";
 import { getCurrentUser, getProperties } from "@/lib/data/organization";
 import {
   OTHER_PAYMENT_BILL_TYPE,
+  OTHER_PAYMENT_COLLECT_METHOD,
   OTHER_PAYMENT_FIELD_MESSAGES,
   OTHER_PAYMENT_MAX_FILE_BYTES,
+  OTHER_PAYMENT_REQUEST_FEES,
   isAllowedSlipType,
+  isOtherPaymentType,
+  malaysiaToday,
   otherPaymentNote,
   validateOtherPaymentFields,
   type OtherPaymentType,
@@ -29,7 +33,8 @@ export type OtherPaymentResult = {
     | "tenancy"
     | "meter_top_up"
     | "upload"
-    | "create";
+    | "create"
+    | "tenant_rent_only";
 };
 
 type Db = ReturnType<typeof createAdminClient>;
@@ -77,10 +82,12 @@ async function meterTopUpFlowExists(db: Db, roomId: string) {
 }
 
 /**
- * Shared by the tenant portal and the management portal. The slip is saved as a
- * pending payment_submissions row with bill_type "other_payment". It has no
- * rent_bill_id and no tenancy_id until staff verify it, so it never counts as a
- * pending rent slip and never touches a rent invoice.
+ * Shared by the tenant portal and the management portal. A staff submission
+ * still saves a slip. A tenant submission is a request only: no slip, no amount
+ * typed by the tenant, payment_method collect_on_site, and the known lost-key
+ * fee of RM50. It is a pending payment_submissions row with bill_type
+ * "other_payment". It has no rent_bill_id and no tenancy_id until staff confirm
+ * the fee was collected, so it never counts as a pending rent slip.
  */
 async function recordOtherPayment(input: {
   db: Db;
@@ -91,24 +98,89 @@ async function recordOtherPayment(input: {
   submitter: Submitter;
 }): Promise<OtherPaymentResult> {
   const { db, formData, tenancy, submitter } = input;
+  const isTenantRequest = submitter.kind === "tenant";
 
-  const parsed = validateOtherPaymentFields({
-    type: textValue(formData, "paymentType"),
-    amount: Number(textValue(formData, "amount")),
-    paymentDate: textValue(formData, "paymentDate"),
-    paymentMethod: textValue(formData, "paymentMethod"),
-    referenceNumber: textValue(formData, "referenceNumber"),
-    description: textValue(formData, "description"),
-    note: textValue(formData, "note"),
-  });
-  if (!parsed.ok) {
-    return {
-      ok: false,
-      code: "fields",
-      message: OTHER_PAYMENT_FIELD_MESSAGES[parsed.error],
+  let fields: {
+    type: OtherPaymentType;
+    amount: number;
+    paymentDate: string;
+    paymentMethod: string;
+    referenceNumber: string | null;
+    description: string;
+    note: string;
+  };
+
+  if (isTenantRequest) {
+    const requestedType = textValue(formData, "paymentType");
+    if (!isOtherPaymentType(requestedType)) {
+      return {
+        ok: false,
+        code: "fields",
+        message: OTHER_PAYMENT_FIELD_MESSAGES.type,
+      };
+    }
+    const description = textValue(formData, "description");
+    if (requestedType === "other" && description.length < 3) {
+      return {
+        ok: false,
+        code: "fields",
+        message: OTHER_PAYMENT_FIELD_MESSAGES.description,
+      };
+    }
+    if (description.length > 200) {
+      return {
+        ok: false,
+        code: "fields",
+        message: OTHER_PAYMENT_FIELD_MESSAGES.description,
+      };
+    }
+    const note = textValue(formData, "note");
+    if (note.length > 500) {
+      return {
+        ok: false,
+        code: "fields",
+        message: OTHER_PAYMENT_FIELD_MESSAGES.note,
+      };
+    }
+    const knownFee = OTHER_PAYMENT_REQUEST_FEES[requestedType] ?? 0;
+    fields = {
+      type: requestedType,
+      amount: knownFee,
+      paymentDate: malaysiaToday(),
+      paymentMethod: OTHER_PAYMENT_COLLECT_METHOD,
+      referenceNumber: null,
+      description,
+      note: [
+        "Tenant request — collect on site. No payment slip uploaded.",
+        requestedType === "key_replacement"
+          ? "Lost key fee is RM50, collected when the maintenance team attends."
+          : knownFee > 0
+            ? `Known fee RM${knownFee.toFixed(2)}, collected when the team attends.`
+            : "Amount to be confirmed when the team collects the fee.",
+        note,
+      ]
+        .filter(Boolean)
+        .join("\n"),
     };
+  } else {
+    const parsed = validateOtherPaymentFields({
+      type: textValue(formData, "paymentType"),
+      amount: Number(textValue(formData, "amount")),
+      paymentDate: textValue(formData, "paymentDate"),
+      paymentMethod: textValue(formData, "paymentMethod"),
+      referenceNumber: textValue(formData, "referenceNumber"),
+      description: textValue(formData, "description"),
+      note: textValue(formData, "note"),
+    });
+    if (!parsed.ok) {
+      return {
+        ok: false,
+        code: "fields",
+        message: OTHER_PAYMENT_FIELD_MESSAGES[parsed.error],
+      };
+    }
+    fields = parsed.value;
   }
-  const fields = parsed.value;
 
   if (fields.type === "top_up" && (await meterTopUpFlowExists(db, tenancy.room_id))) {
     return {
@@ -121,12 +193,13 @@ async function recordOtherPayment(input: {
     };
   }
 
-  const file = fileValue(formData, "receipt");
+  const file = isTenantRequest ? null : fileValue(formData, "receipt");
   const slipType = file ? inferUploadType(file.name, file.type) : "";
   if (
-    !file ||
-    !isAllowedSlipType(slipType) ||
-    file.size > OTHER_PAYMENT_MAX_FILE_BYTES
+    !isTenantRequest &&
+    (!file ||
+      !isAllowedSlipType(slipType) ||
+      file.size > OTHER_PAYMENT_MAX_FILE_BYTES)
   ) {
     return {
       ok: false,
@@ -157,36 +230,58 @@ async function recordOtherPayment(input: {
     };
   }
 
-  const bytes = Buffer.from(await file.arrayBuffer());
-  const hash = createHash("sha256").update(bytes).digest("hex");
-  const { data: sameSlip } = await db
-    .from("payment_submissions")
-    .select("id")
-    .eq("receipt_sha256", hash)
-    .neq("verification_status", "rejected")
-    .limit(1)
-    .maybeSingle();
-  if (sameSlip) {
-    return {
-      ok: false,
-      code: "duplicate",
-      message:
-        "This slip has already been submitted. Please do not upload the same slip twice.",
-    };
-  }
-
-  const owner = input.tenantProfileId ?? input.tenantRecordId ?? tenancy.id;
-  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "-");
-  const path = `${owner}/other-payments/${key}-${safeName}`;
-  const { error: uploadError } = await db.storage
-    .from("payment-receipts")
-    .upload(path, bytes, { contentType: slipType, upsert: false });
-  if (uploadError) {
-    return {
-      ok: false,
-      code: "upload",
-      message: "The slip could not be uploaded. Please try again.",
-    };
+  let path: string | null = null;
+  let hash: string | null = null;
+  if (file) {
+    const bytes = Buffer.from(await file.arrayBuffer());
+    hash = createHash("sha256").update(bytes).digest("hex");
+    const { data: sameSlip } = await db
+      .from("payment_submissions")
+      .select("id")
+      .eq("receipt_sha256", hash)
+      .neq("verification_status", "rejected")
+      .limit(1)
+      .maybeSingle();
+    if (sameSlip) {
+      return {
+        ok: false,
+        code: "duplicate",
+        message:
+          "This slip has already been submitted. Please do not upload the same slip twice.",
+      };
+    }
+    const owner = input.tenantProfileId ?? input.tenantRecordId ?? tenancy.id;
+    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "-");
+    path = `${owner}/other-payments/${key}-${safeName}`;
+    const { error: uploadError } = await db.storage
+      .from("payment-receipts")
+      .upload(path, bytes, { contentType: slipType, upsert: false });
+    if (uploadError) {
+      return {
+        ok: false,
+        code: "upload",
+        message: "The slip could not be uploaded. Please try again.",
+      };
+    }
+  } else {
+    const { data: alreadyPending } = await db
+      .from("payment_submissions")
+      .select("id")
+      .eq("bill_type", OTHER_PAYMENT_BILL_TYPE)
+      .eq("payment_type", fields.type)
+      .eq("property_id", tenancy.property_id)
+      .eq("room_id", tenancy.room_id)
+      .eq("verification_status", "pending_verification")
+      .limit(1)
+      .maybeSingle();
+    if (alreadyPending) {
+      return {
+        ok: true,
+        code: "duplicate",
+        message:
+          "This request is already waiting. Our team will come and collect the fee.",
+      };
+    }
   }
 
   const { data: submission, error } = await db
@@ -223,7 +318,7 @@ async function recordOtherPayment(input: {
     .single();
 
   if (error || !submission) {
-    await db.storage.from("payment-receipts").remove([path]);
+    if (path) await db.storage.from("payment-receipts").remove([path]);
     if (error?.code === "23505") {
       return { ok: true, code: "duplicate", message: "Already saved. Awaiting verification." };
     }
@@ -234,14 +329,16 @@ async function recordOtherPayment(input: {
     };
   }
 
-  await db.from("payment_attachments").insert({
-    payment_submission_id: submission.id,
-    tenant_id: input.tenantProfileId,
-    tenant_record_id: input.tenantProfileId ? null : input.tenantRecordId,
-    file_path: path,
-    file_name: file.name,
-    content_type: slipType,
-  });
+  if (file && path) {
+    await db.from("payment_attachments").insert({
+      payment_submission_id: submission.id,
+      tenant_id: input.tenantProfileId,
+      tenant_record_id: input.tenantProfileId ? null : input.tenantRecordId,
+      file_path: path,
+      file_name: file.name,
+      content_type: slipType,
+    });
+  }
 
   for (const target of [
     "/payment-verification",
@@ -258,11 +355,13 @@ async function recordOtherPayment(input: {
     message:
       submitter.kind === "staff"
         ? "Saved. It is now waiting in Payment Verification."
-        : "Submitted. Management will check your slip. Your payment shows as Pending until it is verified.",
+        : fields.type === "key_replacement"
+          ? "Request sent. Our maintenance team will come, open the door and collect RM50."
+          : "Request sent. Our team will follow up and collect the fee when they attend. Do not upload a bank slip here.",
   };
 }
 
-/** Tenant portal: a tenant submits an other payment for one of their own rooms. */
+/** Tenant portal: a request button only. No slip and no amount from the tenant. */
 export async function submitOtherPayment(
   formData: FormData,
 ): Promise<OtherPaymentResult> {
@@ -306,7 +405,7 @@ export async function submitOtherPayment(
     return {
       ok: false,
       code: "tenancy",
-      message: "Choose which room this payment is for.",
+      message: "Choose which room this request is for.",
     };
   }
 
@@ -320,11 +419,6 @@ export async function submitOtherPayment(
   });
 }
 
-/**
- * Management portal: staff submit the same kind of payment on a tenant's
- * behalf, with the slip. It waits in Payment Verification exactly like a
- * tenant's own submission (the rent slip upload for staff behaves the same).
- */
 export async function submitOtherPaymentForTenant(
   formData: FormData,
 ): Promise<OtherPaymentResult> {

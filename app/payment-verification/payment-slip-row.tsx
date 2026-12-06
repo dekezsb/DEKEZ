@@ -12,7 +12,7 @@ import { savePaymentBankReference } from "./reference-actions";
 import { PaymentRecordActions, type PaymentRecordActionsProps } from "./payment-record-actions";
 import { OtherPaymentReview } from "./other-payment-review";
 
-type Row = PaymentRecordActionsProps & { isCheckIn?: boolean; checkInSummary?: {
+type Row = PaymentRecordActionsProps & { needsRentLink?: boolean; isCheckIn?: boolean; checkInSummary?: {
   agreedRent: string; requiredDeposit: string; reportedRent: string; reportedDeposit: string; note: string | null;
 } | null; otherPayment?: { typeLabel: string; submittedByStaff: string | null } | null; linkedByCode?: { id: string; tenantName: string; propertyRoom: string; amount: string; status: string }[] };
 
@@ -50,8 +50,14 @@ export function PaymentSlipRow({ row, paymentMethod, paymentNote, canCorrectPurp
       <fieldset disabled={busy}>{row.otherPayment && row.status !== "verified"
         ? <OtherPaymentReview submissionId={row.submissionId} status={row.status} tenantName={row.tenantName}
             propertyName={row.propertyName} roomName={row.roomName} amountSubmitted={row.amountSubmitted}
-            typeLabel={row.otherPayment.typeLabel} paymentMethod={paymentMethod} referenceNumber={reference}
+            amountSubmittedValue={row.amountSubmittedValue} typeLabel={row.otherPayment.typeLabel} paymentMethod={paymentMethod} referenceNumber={reference}
             rejectionReason={row.rejectionReason} errorMessages={errorMessages}
+            onReferenceMissing={() => { setMessage("Please enter bank code."); setFailed(true); setEditing(true); input.current?.focus(); }} />
+        : row.needsRentLink
+        ? <OtherPaymentReview submissionId={row.submissionId} status={row.status} tenantName={row.tenantName}
+            propertyName={row.propertyName} roomName={row.roomName} amountSubmitted={row.amountSubmitted}
+            amountSubmittedValue={row.amountSubmittedValue} typeLabel="Monthly rent (no invoice yet)" paymentMethod={paymentMethod} referenceNumber={reference}
+            rejectionReason={row.rejectionReason} errorMessages={errorMessages} variant="unlinked-rent"
             onReferenceMissing={() => { setMessage("Please enter bank code."); setFailed(true); setEditing(true); input.current?.focus(); }} />
         : <PaymentRecordActions {...row} inline paymentMethod={paymentMethod} referenceNumber={reference}
         canCorrectPurpose={canCorrectPurpose} canReverse={canReverse} returnTo={returnTo} errorMessages={errorMessages}
@@ -70,7 +76,9 @@ export function PaymentSlipRow({ row, paymentMethod, paymentNote, canCorrectPurp
       {row.otherPayment ? <>
         <span className="ml-2 mt-2 inline-flex rounded bg-violet-700 px-2 py-0.5 text-xs font-semibold text-white">OTHER PAYMENT</span>
         {row.otherPayment.submittedByStaff ? <p className="mt-1 text-xs font-normal text-gray-600">Submitted by staff: {row.otherPayment.submittedByStaff}</p> : null}
-      </> : null}
+      </> : row.needsRentLink ? (
+        <span className="ml-2 mt-2 inline-flex rounded bg-amber-700 px-2 py-0.5 text-xs font-semibold text-white">LINK TO INVOICE</span>
+      ) : null}
     </TableCell>
     <TableCell className="min-w-32 whitespace-normal">{row.propertyName}<br />{row.roomName}</TableCell>
     <TableCell className="whitespace-nowrap">{row.otherPayment ? "—" : month}</TableCell>

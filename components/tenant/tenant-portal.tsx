@@ -43,6 +43,7 @@ import {
   formatMalaysiaDate,
   formatMalaysiaDateTime,
 } from "@/lib/date-format";
+import { malaysiaToday } from "@/lib/payments/payment-date";
 import { statusBadgeClass } from "@/lib/status-styles";
 import type { TenantPortalData } from "@/lib/data/tenant-portal";
 import {
@@ -52,6 +53,7 @@ import {
 import { agreementTypeLabel } from "@/lib/tenancy/agreement-types";
 import { PaymentAmountFields } from "./payment-amount-fields";
 import { PaymentSubmitButton } from "./payment-submit-button";
+import { PreparedFileInput } from "./prepared-file-input";
 import { ReferralProgramme } from "./referral-programme";
 
 const moneyFormatter = new Intl.NumberFormat("en-MY", {
@@ -91,55 +93,6 @@ function UnassignedNotice() {
   );
 }
 
-function OtherPaymentCard({ data }: { data: NonNullable<TenantPortalData> }) {
-  const pending = data.submissions.filter(
-    (submission) =>
-      isOtherPaymentSubmission(submission) &&
-      submission.verification_status === "pending_verification",
-  );
-
-  return (
-    <Card className="border-[#d8c28c]" id="other-payment">
-      <CardHeader>
-        <CardTitle>Other Payment</CardTitle>
-        <CardDescription>
-          Bayaran lain. For payments that are not monthly rent, such as an
-          electricity top-up, a lost key or a deposit balance. Upload your
-          payment slip and Management will verify it.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {pending.length ? (
-          <div className="flex items-start gap-3 rounded-md border border-amber-200 bg-amber-50 p-4 text-sm font-medium text-amber-800">
-            <Clock className="mt-0.5 h-5 w-5 shrink-0" />
-            <div>
-              <p>
-                {pending.length} other payment{pending.length === 1 ? "" : "s"}{" "}
-                waiting for verification
-              </p>
-              <p className="mt-1 font-normal">
-                You can see each one under Payment &amp; Receipt History.
-              </p>
-            </div>
-          </div>
-        ) : null}
-        <OtherPaymentForm
-          action={submitOtherPayment}
-          mode="tenant"
-          tenancies={data.tenancies.map((tenancy) => ({
-            id: tenancy.id,
-            label: `${tenancy.propertyName} / ${tenancy.roomName}`,
-            hasMeterTopUp: hasElectricityTopUpAccess({
-              provider: tenancy.electricityMeter?.provider,
-              hasElectricityMeter: Boolean(tenancy.electricityMeter),
-            }),
-          }))}
-        />
-      </CardContent>
-    </Card>
-  );
-}
-
 function PaymentForm({ data }: { data: NonNullable<TenantPortalData> }) {
   const pendingBillIds = new Set(
     data.submissions
@@ -155,14 +108,21 @@ function PaymentForm({ data }: { data: NonNullable<TenantPortalData> }) {
       submission.verification_status === "pending_verification" &&
       !isOtherPaymentSubmission(submission),
   );
-  const payableBills = data.bills.filter(
-    (bill) =>
-      bill.outstanding > 0.005 &&
-      !["draft", "paid", "cancelled", "waived"].includes(
-        String(bill.invoiceStatus),
-      ) &&
-      !pendingBillIds.has(bill.id),
-  );
+  const payableBills = data.bills
+    .filter(
+      (bill) =>
+        Math.max(bill.amount - bill.paidAmount, 0) > 0.005 &&
+        !["draft", "paid", "cancelled", "waived"].includes(
+          String(bill.invoiceStatus),
+        ) &&
+        !pendingBillIds.has(bill.id),
+    )
+    .slice()
+    .sort((left, right) =>
+      String(left.bill_month ?? left.due_date ?? "").localeCompare(
+        String(right.bill_month ?? right.due_date ?? ""),
+      ),
+    );
 
   return (
     <Card className="border-[#d8c28c]">
@@ -185,8 +145,7 @@ function PaymentForm({ data }: { data: NonNullable<TenantPortalData> }) {
             </div>
           </div>
         ) : null}
-        {payableBills.length ? (
-          <div className="space-y-5">
+        <div className="space-y-5">
             {data.tenancies.some((tenancy) => tenancy.paymentQrUrl) ? (
               <div className="grid gap-3 sm:grid-cols-2">
                 {data.tenancies
@@ -235,6 +194,10 @@ function PaymentForm({ data }: { data: NonNullable<TenantPortalData> }) {
 
             <form action={uploadMonthlyPaymentProof} className="space-y-5">
               <PaymentAmountFields
+                tenancies={data.tenancies.map((tenancy) => ({
+                  id: tenancy.id,
+                  label: `${tenancy.propertyName} / ${tenancy.roomName}`,
+                }))}
                 bills={payableBills.map((bill) => ({
                   id: bill.id,
                   label: `Invoice ${date(bill.invoice_date)} | Due ${date(bill.due_date)} | ${bill.propertyName} / ${bill.roomName} | ${money(bill.outstanding)} outstanding`,
@@ -252,6 +215,24 @@ function PaymentForm({ data }: { data: NonNullable<TenantPortalData> }) {
                   ),
                 }))}
               />
+
+
+              <label className="block">
+                <span className="text-sm font-semibold text-gray-800">
+                  Bank-in date (on the slip)
+                </span>
+                <input
+                  className="mt-2 h-12 w-full rounded-md border border-[#cfd8e5] bg-white px-3 text-base"
+                  max={malaysiaToday()}
+                  name="paymentDate"
+                  required
+                  type="date"
+                />
+                <span className="mt-2 block text-sm text-gray-600">
+                  Use the date shown on your transfer slip, not today&apos;s date
+                  if you paid earlier.
+                </span>
+              </label>
 
               <label className="block">
                 <span className="text-sm font-semibold text-gray-800">
@@ -276,27 +257,20 @@ function PaymentForm({ data }: { data: NonNullable<TenantPortalData> }) {
                 <span className="text-sm font-semibold text-gray-800">
                   Transfer slip
                 </span>
-                <span className="mt-2 flex min-h-14 items-center gap-3 rounded-md border border-dashed border-[#b8892c] bg-[#fbf6e9] px-4 text-sm font-semibold text-[#8a641d]">
+                <span className="mt-2 flex min-h-14 flex-wrap items-center gap-3 rounded-md border border-dashed border-[#b8892c] bg-[#fbf6e9] px-4 py-2 text-sm font-semibold text-[#8a641d]">
                   <Paperclip className="h-4 w-4" />
-                  <input
+                  <PreparedFileInput
                     accept="image/*,.pdf"
                     className="min-w-0 flex-1 text-sm file:mr-3 file:rounded file:border-0 file:bg-[#b8892c] file:px-3 file:py-2 file:font-semibold file:text-white"
                     name="receipt"
                     required
-                    type="file"
                   />
                 </span>
               </label>
 
               <PaymentSubmitButton />
             </form>
-          </div>
-        ) : (
-          <div className="flex items-start gap-3 rounded-md bg-emerald-50 p-4 text-sm text-emerald-800">
-            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
-            You have no unpaid rent bills.
-          </div>
-        )}
+        </div>
       </CardContent>
     </Card>
   );
@@ -495,6 +469,52 @@ export function TenantHome({ data }: { data: NonNullable<TenantPortalData> }) {
   );
 }
 
+function OtherPaymentCard({ data }: { data: NonNullable<TenantPortalData> }) {
+  const pending = data.submissions.filter(
+    (submission) =>
+      isOtherPaymentSubmission(submission) &&
+      submission.verification_status === "pending_verification",
+  );
+
+  return (
+    <Card className="border-[#d8c28c]" id="other-payment">
+      <CardHeader>
+        <CardTitle>Other Payment</CardTitle>
+        <CardDescription>
+          Request help for a lost key, an electricity top-up, a deposit balance
+          or another charge. Just press the button — do not upload a bank slip
+          here. Our maintenance team will come and collect the fee (lost key:
+          RM50).
+          <span className="mt-1 block">
+            Tekan butang sahaja — jangan muat naik slip bank di sini. Pasukan
+            kami akan datang dan kutip caj (kunci hilang: RM50).
+          </span>
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {pending.length ? (
+          <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            You already have {pending.length === 1 ? "a request" : `${pending.length} requests`} waiting.
+            Our team will follow up. You do not need to press the same button again.
+          </div>
+        ) : null}
+        <OtherPaymentForm
+          action={submitOtherPayment}
+          mode="tenant"
+          tenancies={data.tenancies.map((tenancy) => ({
+            id: tenancy.id,
+            label: `${tenancy.propertyName} / ${tenancy.roomName}`,
+            hasMeterTopUp: hasElectricityTopUpAccess({
+              provider: tenancy.electricityMeter?.provider,
+              hasElectricityMeter: Boolean(tenancy.electricityMeter),
+            }),
+          }))}
+        />
+      </CardContent>
+    </Card>
+  );
+}
+
 function PortalHeading({
   eyebrow,
   title,
@@ -618,14 +638,13 @@ export function TenantMaintenance({
                 <span className="text-sm font-semibold text-gray-800">
                   Photo (optional)
                 </span>
-                <span className="mt-2 flex min-h-14 items-center gap-3 rounded-md border border-dashed border-[#b8892c] bg-[#fbf6e9] px-4">
+                <span className="mt-2 flex min-h-14 flex-wrap items-center gap-3 rounded-md border border-dashed border-[#b8892c] bg-[#fbf6e9] px-4 py-2">
                   <Camera className="h-5 w-5 shrink-0 text-[#b8892c]" />
-                  <input
-                    accept="image/jpeg,image/png,image/webp"
+                  <PreparedFileInput
+                    accept="image/*"
                     capture="environment"
                     className="min-w-0 flex-1 text-sm file:mr-3 file:rounded file:border-0 file:bg-[#b8892c] file:px-3 file:py-2 file:font-semibold file:text-white"
                     name="photo"
-                    type="file"
                   />
                 </span>
               </label>
@@ -830,7 +849,6 @@ export function TenantBills({
         </CardContent>
       </Card>
 
-      {data.hasTenancy ? <OtherPaymentCard data={data} /> : null}
 
       <Card>
         <CardHeader>

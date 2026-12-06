@@ -16,8 +16,11 @@
  *  - A deposit-balance payment stays a deposit liability: one `payments` row
  *    with category deposit, no invoice line, no income. It is capped at the
  *    deposit still owed.
- *  - Only bank transfer, DuitNow or online payment are accepted. A slip is
- *    required. Cash is not allowed.
+ *  - Staff submissions still require a bank transfer / DuitNow / online payment
+ *    and a slip. Tenant submissions are request buttons only: no slip and no
+ *    amount typed by the tenant. The known lost-key fee is RM50, collected on
+ *    site by the maintenance team after they attend. Other request types wait
+ *    for management to confirm the amount when it is collected.
  */
 
 export const OTHER_PAYMENT_BILL_TYPE = "other_payment";
@@ -54,6 +57,14 @@ export const OTHER_PAYMENT_TYPES = [
 ] as const;
 
 export type OtherPaymentType = (typeof OTHER_PAYMENT_TYPES)[number]["value"];
+
+/** How a tenant request is stored until the team collects the fee on site. */
+export const OTHER_PAYMENT_COLLECT_METHOD = "collect_on_site";
+
+/** Known on-site fees for tenant request buttons. Lost key is RM50. */
+export const OTHER_PAYMENT_REQUEST_FEES: Partial<Record<OtherPaymentType, number>> = {
+  key_replacement: 50,
+};
 
 /**
  * payments.category written when staff verify the slip.

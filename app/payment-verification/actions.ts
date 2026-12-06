@@ -185,6 +185,13 @@ async function performPaymentReview(formData: FormData, inline: boolean) {
   if (currentSubmission.verification_status === "verified") {
     finish(returnTo, "error=already_verified");
   }
+  if (
+    decision === "verified" &&
+    currentSubmission.bill_type === "monthly_rent" &&
+    !currentSubmission.rent_bill_id
+  ) {
+    finish(returnTo, "error=proof_needs_invoice");
+  }
 
   let effectiveReference: string | null;
   try {
