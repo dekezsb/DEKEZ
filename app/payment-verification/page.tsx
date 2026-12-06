@@ -104,6 +104,10 @@ const errorMessages: Record<string, string> = {
     "Approve the tenant check-in first, then verify this payment against its invoice.",
   other_payment_review:
     "This is an Other payment (key replacement, top-up, deposit balance or other). Use its own Verify / Reject buttons. Do not apply it as monthly rent.",
+  other_payment_bill_pending:
+    "That rent invoice already has a slip waiting for verification. Verify or reject that one first, or choose another invoice.",
+  other_payment_no_open_rent:
+    "This tenant has no unpaid rent invoice for this room, so the slip cannot be changed to monthly rent. Check the invoices first.",
   other_payment_invoice:
     "There is no rental invoice for this tenant for the month of the payment, so the charge cannot be added and income cannot be booked. Generate that month's invoice first, then verify again.",
   other_payment_tenancy:

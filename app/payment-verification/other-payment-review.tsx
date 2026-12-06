@@ -8,7 +8,12 @@ import {
   bankReferenceRequired,
   usableBankReference,
 } from "@/lib/payments/verification-row";
-import { reviewOtherPaymentInline } from "./other-payment-actions";
+import {
+  convertOtherPaymentToRent,
+  listRentBillsForOtherPayment,
+  reviewOtherPaymentInline,
+  type OtherPaymentRentBillOption,
+} from "./other-payment-actions";
 
 export type OtherPaymentReviewProps = {
   submissionId: string;
@@ -43,16 +48,41 @@ export function OtherPaymentReview({
   errorMessages,
   onReferenceMissing,
 }: OtherPaymentReviewProps) {
-  const [mode, setMode] = useState<"" | "verify" | "reject">("");
+  const [mode, setMode] = useState<"" | "verify" | "reject" | "rent">("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [rentBills, setRentBills] = useState<OtherPaymentRentBillOption[] | null>(null);
+  const [rentBillId, setRentBillId] = useState("");
   const router = useRouter();
+
+  async function openRentPicker() {
+    setError("");
+    setMode("rent");
+    setRentBills(null);
+    setRentBillId("");
+    try {
+      const result = await listRentBillsForOtherPayment(submissionId);
+      if (result.error) {
+        setError(errorMessages[result.error] ?? "Could not load this tenant's rent invoices.");
+        setRentBills([]);
+        return;
+      }
+      setRentBills(result.bills);
+      setRentBillId(result.bills.find((bill) => bill.suggested)?.id ?? "");
+    } catch {
+      setError("Could not load this tenant's rent invoices. Refresh and try again.");
+      setRentBills([]);
+    }
+  }
 
   async function submit(form: FormData) {
     setBusy(true);
     setError("");
     try {
-      const result = await reviewOtherPaymentInline(form);
+      const result =
+        form.get("decision") === "to_rent"
+          ? await convertOtherPaymentToRent(form)
+          : await reviewOtherPaymentInline(form);
       if (result.error) {
         setError(
           errorMessages[result.error] ??
@@ -94,6 +124,14 @@ export function OtherPaymentReview({
         >
           Verify
         </Button>
+        <Button
+          size="sm"
+          type="button"
+          variant="outline"
+          onClick={() => void openRentPicker()}
+        >
+          This is monthly rent
+        </Button>
         {status !== "rejected" ? (
           <Button
             className="border-red-200 text-red-700 hover:bg-red-50"
@@ -124,7 +162,8 @@ export function OtherPaymentReview({
           </div>
           <p className="mt-3 rounded-md bg-sky-50 px-3 py-2 text-xs text-sky-900">
             This is recorded as a separate payment. It does not pay or change any
-            monthly rent invoice.
+            monthly rent invoice. If this slip is really rent, press Cancel and use
+            &quot;This is monthly rent&quot;.
           </p>
           <form action={submit} className="mt-4 space-y-3">
             <input name="submissionId" type="hidden" value={submissionId} />
@@ -136,6 +175,48 @@ export function OtherPaymentReview({
               <Button disabled={busy} type="submit">
                 {busy ? <><Loader2 className="h-4 w-4 animate-spin" />Verifying…</> : "Confirm payment received"}
               </Button>
+            </div>
+          </form>
+        </div>
+      ) : null}
+
+      {mode === "rent" ? (
+        <div className="mt-3 w-[min(32rem,80vw)] rounded-lg border bg-white p-4">
+          <h2 className="text-base font-semibold text-gray-950">Change this slip to monthly rent?</h2>
+          <p className="mt-2 text-sm text-gray-600">
+            {tenantName}, {propertyName} / {roomName}, {amountSubmitted}. Choose the rent
+            invoice this slip pays. The slip moves to that invoice and goes back to Awaiting.
+            Nothing is recorded or verified yet: after this, press Verify on the rent row.
+            The change is saved in the audit log.
+          </p>
+          <form action={submit} className="mt-4 space-y-3">
+            <input name="submissionId" type="hidden" value={submissionId} />
+            <input name="decision" type="hidden" value="to_rent" />
+            {rentBills === null ? (
+              <p className="text-sm text-gray-600">Loading rent invoices…</p>
+            ) : rentBills.length ? (
+              <label className="block">
+                <span className="text-sm font-medium text-gray-800">Rent invoice</span>
+                <select
+                  className="mt-2 h-10 w-full rounded-md border border-[#d7dde5] bg-white px-3 text-sm"
+                  name="rentBillId"
+                  onChange={(event) => setRentBillId(event.target.value)}
+                  required
+                  value={rentBillId}
+                >
+                  <option value="">Choose invoice…</option>
+                  {rentBills.map((bill) => (
+                    <option disabled={bill.pending} key={bill.id} value={bill.id}>
+                      {bill.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
+            <div className="flex justify-end gap-2">
+              <Button disabled={busy} type="button" variant="outline" onClick={() => setMode("")}>Cancel</Button>
+              <Button disabled={busy || !rentBillId} type="submit">{busy ? "Changing…" : "Change to monthly rent"}</Button>
             </div>
           </form>
         </div>
