@@ -14,6 +14,10 @@ import {
   isPaymentPurpose,
   type PaymentPurpose,
 } from "@/lib/payments/payment-purpose";
+import {
+  inferUploadType,
+  registrationUploadTypes,
+} from "@/lib/registration/upload-files";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -183,6 +187,16 @@ export async function uploadMonthlyPaymentProof(formData: FormData) {
     redirect("/payments?error=proof_missing");
   }
 
+  // The browser shrinks photos before sending. This catches a file that still
+  // is not usable, with a clear message instead of a generic upload failure.
+  const receiptType = inferUploadType(receipt.name, receipt.type);
+  if (!(registrationUploadTypes as readonly string[]).includes(receiptType)) {
+    redirect("/payments?error=proof_file_type");
+  }
+  if (receipt.size > 3.5 * 1024 * 1024) {
+    redirect("/payments?error=proof_file_size");
+  }
+
   const supabase = await getAdmin();
   const { data: tenantRecords } = await supabase
     .from("tenants")
@@ -283,7 +297,7 @@ export async function uploadMonthlyPaymentProof(formData: FormData) {
   const path = `${user.id}/${bill.id}/${paymentPurpose}-${Date.now()}-${safeName}`;
   const bytes = Buffer.from(await receipt.arrayBuffer());
   const { error: uploadError } = await supabase.storage.from("payment-receipts").upload(path, bytes, {
-    contentType: receipt.type || "application/octet-stream",
+    contentType: receiptType,
     upsert: true,
   });
 
@@ -331,7 +345,7 @@ export async function uploadMonthlyPaymentProof(formData: FormData) {
     tenant_id: user.id,
     file_path: path,
     file_name: receipt.name,
-    content_type: receipt.type || null,
+    content_type: receiptType,
   });
 
   if (
