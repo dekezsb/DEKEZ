@@ -56,3 +56,21 @@ test('admin can move an unverified Other payment slip to a chosen rent invoice, 
   assert.match(review, /name="rentBillId"/);
   assert.match(read('supabase/migrations/20261206140000_payment_audit_reassigned.sql'), /'reassigned'/);
 });
+
+test('tenant portal has no Other payment type choice and rent form always accepts a slip', () => {
+  const portal = read('components/tenant/tenant-portal.tsx');
+  assert.doesNotMatch(portal, /OtherPaymentForm/);
+  assert.doesNotMatch(portal, /OtherPaymentCard/);
+  assert.match(portal, /name="paymentDate"/);
+  assert.match(portal, /Bank-in date/);
+  const fields = read('components/tenant/payment-amount-fields.tsx');
+  assert.match(fields, /name="paymentPurpose"/);
+  assert.match(fields, /value="monthly_rent"/);
+  assert.doesNotMatch(fields, /Other \/ Extra Charge/);
+  const actions = read('app/payments/actions.ts');
+  assert.match(actions, /bill\?\.id \?\? "unassigned"/);
+  assert.match(actions, /is\("rent_bill_id", null\)/);
+  const tenantAction = read('app/other-payments/actions.ts');
+  assert.match(tenantAction, /tenant_rent_only/);
+  assert.match(read('supabase/migrations/20261206143000_pending_rent_without_invoice.sql'), /payment_submissions_monthly_rent_invoice/);
+});
