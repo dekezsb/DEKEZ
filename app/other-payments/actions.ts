@@ -29,7 +29,8 @@ export type OtherPaymentResult = {
     | "tenancy"
     | "meter_top_up"
     | "upload"
-    | "create";
+    | "create"
+    | "tenant_rent_only";
 };
 
 type Db = ReturnType<typeof createAdminClient>;
@@ -262,69 +263,22 @@ async function recordOtherPayment(input: {
   };
 }
 
-/** Tenant portal: a tenant submits an other payment for one of their own rooms. */
+/** Tenant portal used to accept other-payment types here. Tenants now only
+ * upload monthly rent through Make a Payment. Kept so old clients get a clear
+ * refusal instead of creating an Other payment row.
+ */
 export async function submitOtherPayment(
-  formData: FormData,
+  _formData: FormData,
 ): Promise<OtherPaymentResult> {
   await requireRole(["tenant"], { module: "payments", level: "manage" });
-  const user = await getCurrentUser();
-  if (!user) {
-    return { ok: false, code: "tenancy", message: "Please sign in again." };
-  }
-
-  const db = createAdminClient();
-  const { data: tenantRows } = await db
-    .from("tenants")
-    .select("id")
-    .eq("profile_id", user.id);
-  const tenantIds = (tenantRows ?? []).map((tenant) => tenant.id);
-  if (!tenantIds.length) {
-    return {
-      ok: false,
-      code: "tenancy",
-      message: "No active room was found for your account.",
-    };
-  }
-
-  const requestedTenancy = textValue(formData, "tenancyId");
-  const { data: tenancies } = await db
-    .from("tenancies")
-    .select(
-      "id, tenant_id, property_id, unit_id, room_id, status, billing_status, checkout_date",
-    )
-    .in("tenant_id", tenantIds)
-    .eq("status", "active")
-    .is("checkout_date", null);
-  const usable = (tenancies ?? []).filter(
-    (tenancy) =>
-      !["completed", "terminated"].includes(String(tenancy.billing_status)),
-  );
-  const tenancy =
-    usable.find((item) => item.id === requestedTenancy) ??
-    (usable.length === 1 && !requestedTenancy ? usable[0] : null);
-  if (!tenancy) {
-    return {
-      ok: false,
-      code: "tenancy",
-      message: "Choose which room this payment is for.",
-    };
-  }
-
-  return recordOtherPayment({
-    db,
-    formData,
-    tenancy,
-    tenantProfileId: user.id,
-    tenantRecordId: null,
-    submitter: { kind: "tenant", userId: user.id },
-  });
+  return {
+    ok: false,
+    code: "tenant_rent_only",
+    message:
+      'Use "Make a Payment" on your Home page. Tenant uploads are for monthly rent only. Management records other charges such as a lost key.',
+  };
 }
 
-/**
- * Management portal: staff submit the same kind of payment on a tenant's
- * behalf, with the slip. It waits in Payment Verification exactly like a
- * tenant's own submission (the rent slip upload for staff behaves the same).
- */
 export async function submitOtherPaymentForTenant(
   formData: FormData,
 ): Promise<OtherPaymentResult> {

@@ -5,15 +5,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireRole } from "@/lib/auth/session";
 import { getCurrentUser } from "@/lib/data/organization";
-import {
-  getVerifiedDepositPaymentMaps,
-  verifiedDepositPaid,
-} from "@/lib/invoices/deposit-payments";
 import { isTenantInvoiceVisible } from "@/lib/billing/tenant-invoice-visibility";
-import {
-  isPaymentPurpose,
-  type PaymentPurpose,
-} from "@/lib/payments/payment-purpose";
+import { type PaymentPurpose } from "@/lib/payments/payment-purpose";
 import {
   inferUploadType,
   registrationUploadTypes,
@@ -164,10 +157,7 @@ export async function uploadMonthlyPaymentProof(formData: FormData) {
   const user = await getCurrentUser();
   const rentBillId = textValue(formData, "rentBillId");
   const amount = numberValue(formData, "amount");
-  const requestedPurpose = textValue(formData, "paymentPurpose");
-  const paymentPurpose: PaymentPurpose = isPaymentPurpose(requestedPurpose)
-    ? requestedPurpose
-    : "monthly_rent";
+  const paymentPurpose: PaymentPurpose = "monthly_rent";
   const paymentMethod = textValue(formData, "paymentMethod") || "bank_transfer";
   const allowedTenantPaymentMethods = [
     "bank_transfer",
@@ -179,7 +169,6 @@ export async function uploadMonthlyPaymentProof(formData: FormData) {
 
   if (
     !user ||
-    !rentBillId ||
     amount <= 0 ||
     !receipt ||
     !allowedTenantPaymentMethods.includes(paymentMethod)
@@ -210,7 +199,7 @@ export async function uploadMonthlyPaymentProof(formData: FormData) {
 
   const { data: tenancies } = await supabase
     .from("tenancies")
-    .select("id")
+    .select("id, property_id, unit_id, room_id, status, checkout_date")
     .in("tenant_id", tenantIds);
   const tenancyIds = (tenancies ?? []).map((tenancy) => tenancy.id);
 
@@ -218,74 +207,77 @@ export async function uploadMonthlyPaymentProof(formData: FormData) {
     redirect("/payments?error=proof_missing");
   }
 
-  const { data: bill } = await supabase
-    .from("rent_bills")
-    .select("id, tenancy_id, tenant_id, property_id, unit_id, room_id, bill_month, due_date, amount, deposit_amount, paid_amount, status")
-    .eq("id", rentBillId)
-    .in("tenancy_id", tenancyIds)
-    .maybeSingle();
+  const { data: bill } = rentBillId
+    ? await supabase
+        .from("rent_bills")
+        .select("id, tenancy_id, tenant_id, property_id, unit_id, room_id, bill_month, due_date, amount, deposit_amount, paid_amount, status")
+        .eq("id", rentBillId)
+        .in("tenancy_id", tenancyIds)
+        .maybeSingle()
+    : { data: null };
 
-  if (!bill) {
+  if (rentBillId && !bill) {
     redirect("/payments?error=proof_missing");
   }
 
-  if (!isTenantInvoiceVisible(bill.due_date)) {
+  const activeTenancies = (tenancies ?? []).filter(
+    (tenancy) =>
+      tenancy.status === "active" && tenancy.checkout_date == null,
+  );
+  const requestedTenancyId = textValue(formData, "tenancyId");
+  const unassignedTenancy = !bill
+    ? requestedTenancyId
+      ? activeTenancies.find((tenancy) => tenancy.id === requestedTenancyId)
+      : activeTenancies.length === 1
+        ? activeTenancies[0]
+        : null
+    : null;
+  if (!bill && !unassignedTenancy) {
+    redirect("/payments?error=proof_missing");
+  }
+
+  if (bill && !isTenantInvoiceVisible(bill.due_date)) {
     redirect("/payments?error=proof_early");
   }
 
-  if (["cancelled", "waived"].includes(String(bill.status))) {
+  if (bill && ["cancelled", "waived"].includes(String(bill.status))) {
     redirect("/payments?error=proof_closed");
   }
 
-  const rentOutstanding = Math.max(
-    Number(bill.amount ?? 0) - Number(bill.paid_amount ?? 0),
-    0,
-  );
-  const { data: tenancy } = await supabase
-    .from("tenancies")
-    .select("deposit")
-    .eq("id", bill.tenancy_id)
-    .maybeSingle();
-  const depositRequired = Math.max(
-    Number(bill.deposit_amount ?? 0),
-    Number(tenancy?.deposit ?? 0),
-  );
-  const depositMaps = await getVerifiedDepositPaymentMaps(
-    supabase,
-    [bill.tenancy_id],
-    [],
-  );
-  const depositOutstanding = Math.max(
-    depositRequired -
-      verifiedDepositPaid(depositMaps, {
-        tenancyId: bill.tenancy_id,
-        tenantRecordId: null,
-        depositAmount: depositRequired,
-      }),
-    0,
-  );
-  const purposeAvailable =
-    (paymentPurpose === "monthly_rent" && rentOutstanding > 0.005) ||
-    (paymentPurpose === "deposit" && depositOutstanding > 0.005) ||
-    (paymentPurpose === "rent_and_deposit" &&
-      rentOutstanding > 0.005 &&
-      depositOutstanding > 0.005) ||
-    paymentPurpose === "other";
-  if (!purposeAvailable) {
-    redirect("/payments?error=proof_closed");
-  }
+  if (bill) {
+    const rentOutstanding = Math.max(
+      Number(bill.amount ?? 0) - Number(bill.paid_amount ?? 0),
+      0,
+    );
+    if (rentOutstanding <= 0.005) {
+      redirect("/payments?error=proof_closed");
+    }
 
-  const { data: existingSubmission } = await supabase
-    .from("payment_submissions")
-    .select("id")
-    .eq("rent_bill_id", bill.id)
-    .eq("verification_status", "pending_verification")
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    const { data: existingSubmission } = await supabase
+      .from("payment_submissions")
+      .select("id")
+      .eq("rent_bill_id", bill.id)
+      .eq("verification_status", "pending_verification")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
-  if (existingSubmission) {
-    redirect("/payments?proof=1");
+    if (existingSubmission) {
+      redirect("/payments?proof=1");
+    }
+  } else if (unassignedTenancy) {
+    const { data: existingUnassigned } = await supabase
+      .from("payment_submissions")
+      .select("id")
+      .eq("tenancy_id", unassignedTenancy.id)
+      .eq("bill_type", "monthly_rent")
+      .is("rent_bill_id", null)
+      .eq("verification_status", "pending_verification")
+      .limit(1)
+      .maybeSingle();
+    if (existingUnassigned) {
+      redirect("/payments?proof=1");
+    }
   }
 
   const proofDateCheck = checkPaymentDate(textValue(formData, "paymentDate"));
@@ -293,8 +285,12 @@ export async function uploadMonthlyPaymentProof(formData: FormData) {
     redirect(`/payments?error=${proofDateCheck.error}`);
   }
 
+  const targetTenancyId = bill?.tenancy_id ?? unassignedTenancy!.id;
+  const targetPropertyId = bill?.property_id ?? unassignedTenancy!.property_id;
+  const targetUnitId = bill?.unit_id ?? unassignedTenancy!.unit_id;
+  const targetRoomId = bill?.room_id ?? unassignedTenancy!.room_id;
   const safeName = receipt.name.replace(/[^a-zA-Z0-9._-]/g, "-");
-  const path = `${user.id}/${bill.id}/${paymentPurpose}-${Date.now()}-${safeName}`;
+  const path = `${user.id}/${bill?.id ?? "unassigned"}/${paymentPurpose}-${Date.now()}-${safeName}`;
   const bytes = Buffer.from(await receipt.arrayBuffer());
   const { error: uploadError } = await supabase.storage.from("payment-receipts").upload(path, bytes, {
     contentType: receiptType,
@@ -309,18 +305,13 @@ export async function uploadMonthlyPaymentProof(formData: FormData) {
     .from("payment_submissions")
     .insert({
       tenant_id: user.id,
-      tenancy_id: bill.tenancy_id,
-      rent_bill_id: bill.id,
-      property_id: bill.property_id,
-      unit_id: bill.unit_id,
-      room_id: bill.room_id,
-      bill_month: bill.bill_month,
-      bill_type:
-        paymentPurpose === "deposit"
-          ? "deposit"
-          : paymentPurpose === "other"
-            ? "other"
-            : "monthly_rent",
+      tenancy_id: targetTenancyId,
+      rent_bill_id: bill?.id ?? null,
+      property_id: targetPropertyId,
+      unit_id: targetUnitId,
+      room_id: targetRoomId,
+      bill_month: bill?.bill_month ?? null,
+      bill_type: "monthly_rent",
       payment_type: paymentPurpose,
       amount,
       payment_date: proofDateCheck.date,
@@ -348,10 +339,7 @@ export async function uploadMonthlyPaymentProof(formData: FormData) {
     content_type: receiptType,
   });
 
-  if (
-    paymentPurpose === "monthly_rent" ||
-    paymentPurpose === "rent_and_deposit"
-  ) {
+  if (bill) {
     await supabase
       .from("rent_bills")
       .update({ status: "payment_submitted", updated_at: new Date().toISOString() })

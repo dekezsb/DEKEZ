@@ -18,8 +18,15 @@ type PaymentBillOption = {
   depositOutstanding: number;
 };
 
+type PaymentTenancyOption = {
+  id: string;
+  label: string;
+};
+
 type PaymentAmountFieldsProps = {
   bills: PaymentBillOption[];
+  /** When there is no open rent invoice, the tenant still uploads against a room. */
+  tenancies?: PaymentTenancyOption[];
 };
 
 const moneyFormatter = new Intl.NumberFormat("en-MY", {
@@ -27,11 +34,18 @@ const moneyFormatter = new Intl.NumberFormat("en-MY", {
   currency: "MYR",
 });
 
-export function PaymentAmountFields({ bills }: PaymentAmountFieldsProps) {
-  const [billId, setBillId] = useState("");
-  const [amount, setAmount] = useState("");
-  const [paymentPurpose, setPaymentPurpose] =
-    useState<PaymentPurpose>("monthly_rent");
+export function PaymentAmountFields({ bills, tenancies = [] }: PaymentAmountFieldsProps) {
+  const oldest = bills[0] ?? null;
+  const [billId, setBillId] = useState(oldest?.id ?? "");
+  const [amount, setAmount] = useState(
+    oldest && oldest.rentOutstanding > 0.005
+      ? oldest.rentOutstanding.toFixed(2)
+      : "",
+  );
+  const paymentPurpose: PaymentPurpose = "monthly_rent";
+  const [tenancyId, setTenancyId] = useState(
+    tenancies.length === 1 ? tenancies[0].id : "",
+  );
   const selectedBill = bills.find((bill) => bill.id === billId) ?? null;
   const numericAmount = Number(amount);
   const submittedAmount =
@@ -57,19 +71,10 @@ export function PaymentAmountFields({ bills }: PaymentAmountFieldsProps) {
 
   function selectBill(nextBillId: string) {
     const nextBill = bills.find((bill) => bill.id === nextBillId);
-    const nextPurpose: PaymentPurpose =
-      nextBill && nextBill.rentOutstanding > 0.005
-        ? "monthly_rent"
-        : "deposit";
     setBillId(nextBillId);
-    setPaymentPurpose(nextPurpose);
     setAmount(
-      nextBill
-        ? paymentPurposeTotal(
-            nextPurpose,
-            nextBill.rentOutstanding,
-            nextBill.depositOutstanding,
-          ).toFixed(2)
+      nextBill && nextBill.rentOutstanding > 0.005
+        ? nextBill.rentOutstanding.toFixed(2)
         : "",
     );
   }
@@ -80,21 +85,51 @@ export function PaymentAmountFields({ bills }: PaymentAmountFieldsProps) {
         <span className="text-sm font-semibold text-gray-800">
           What are you paying?
         </span>
-        <select
-          className="mt-2 h-12 w-full rounded-md border border-[#cfd8e5] bg-white px-3 text-base"
-          name="rentBillId"
-          onChange={(event) => selectBill(event.target.value)}
-          required
-          value={billId}
-        >
-          <option value="">Select a rent bill</option>
-          {bills.map((bill) => (
-            <option key={bill.id} value={bill.id}>
-              {bill.label}
-            </option>
-          ))}
-        </select>
+        {bills.length ? (
+          <select
+            className="mt-2 h-12 w-full rounded-md border border-[#cfd8e5] bg-white px-3 text-base"
+            name="rentBillId"
+            onChange={(event) => selectBill(event.target.value)}
+            required
+            value={billId}
+          >
+            <option value="">Select a rent bill</option>
+            {bills.map((bill) => (
+              <option key={bill.id} value={bill.id}>
+                {bill.label}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="mt-2 block rounded-md bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">
+            You have no unpaid rent invoice yet. Upload your slip anyway —
+            Management will attach it to the invoice.
+          </span>
+        )}
+        <input name="paymentPurpose" type="hidden" value="monthly_rent" />
       </label>
+
+      {!bills.length && tenancies.length > 1 ? (
+        <label className="block">
+          <span className="text-sm font-semibold text-gray-800">Room</span>
+          <select
+            className="mt-2 h-12 w-full rounded-md border border-[#cfd8e5] bg-white px-3 text-base"
+            name="tenancyId"
+            onChange={(event) => setTenancyId(event.target.value)}
+            required
+            value={tenancyId}
+          >
+            <option value="">Choose your room</option>
+            {tenancies.map((tenancy) => (
+              <option key={tenancy.id} value={tenancy.id}>
+                {tenancy.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : !bills.length && tenancies.length === 1 ? (
+        <input name="tenancyId" type="hidden" value={tenancies[0].id} />
+      ) : null}
 
       {selectedBill ? (
         <div className="grid gap-3 rounded-md border border-[#d7dee8] bg-white p-4 text-sm sm:grid-cols-2">
@@ -117,50 +152,6 @@ export function PaymentAmountFields({ bills }: PaymentAmountFieldsProps) {
             </p>
           </div>
         </div>
-      ) : null}
-
-      {selectedBill ? (
-        <label className="block">
-          <span className="text-sm font-semibold text-gray-800">
-            Payment for
-          </span>
-          <select
-            className="mt-2 h-12 w-full rounded-md border border-[#cfd8e5] bg-white px-3 text-base"
-            name="paymentPurpose"
-            onChange={(event) => {
-              const purpose = event.target.value as PaymentPurpose;
-              setPaymentPurpose(purpose);
-              setAmount(
-                purpose === "other"
-                  ? ""
-                  : paymentPurposeTotal(
-                      purpose,
-                      selectedBill.rentOutstanding,
-                      selectedBill.depositOutstanding,
-                    ).toFixed(2),
-              );
-            }}
-            value={paymentPurpose}
-          >
-            {selectedBill.rentOutstanding > 0.005 ? (
-              <option value="monthly_rent">Monthly Rent</option>
-            ) : null}
-            {selectedBill.depositOutstanding > 0.005 ? (
-              <option value="deposit">Deposit</option>
-            ) : null}
-            {selectedBill.rentOutstanding > 0.005 &&
-            selectedBill.depositOutstanding > 0.005 ? (
-              <option value="rent_and_deposit">Rent + Deposit</option>
-            ) : null}
-            <option value="other">Other / Extra Charge</option>
-          </select>
-          {paymentPurpose === "other" ? (
-            <span className="mt-2 block text-sm text-amber-700">
-              Enter the separate extra-charge amount. Admin will confirm its
-              exact category and description before verification.
-            </span>
-          ) : null}
-        </label>
       ) : null}
 
       <label className="block">
