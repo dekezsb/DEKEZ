@@ -34,11 +34,15 @@ test('slip limit stays below the server action body limit', () => {
   assert.ok(OTHER_PAYMENT_MAX_FILE_BYTES < body);
 });
 
-test('Other payment form has no default type and warns that rent does not belong there', () => {
+test('tenant Other payment is request buttons with no slip; staff form still warns rent does not belong there', () => {
   const form = read('components/tenant/other-payment-form.tsx');
-  assert.match(form, /useState<OtherPaymentType \| "">\(""\)/);
-  assert.match(form, /name="paymentType"[\s\S]*?required/);
+  assert.match(form, /mode === "tenant"/);
+  assert.match(form, /paymentType="key_replacement"/);
+  assert.match(form, /Do not upload a bank slip here/);
   assert.match(form, /Paying monthly rent\?/);
+  const tenantBranch = form.slice(form.indexOf('if (mode === "tenant")'), form.indexOf('return (\n    <form'));
+  assert.doesNotMatch(tenantBranch, /name="receipt"/);
+  assert.doesNotMatch(tenantBranch, /type="file"/);
 });
 
 test('admin can move an unverified Other payment slip to a chosen rent invoice, audited, never auto-verified', () => {
@@ -57,10 +61,10 @@ test('admin can move an unverified Other payment slip to a chosen rent invoice, 
   assert.match(read('supabase/migrations/20261206140000_payment_audit_reassigned.sql'), /'reassigned'/);
 });
 
-test('tenant portal has no Other payment type choice and rent form always accepts a slip', () => {
+test('tenant rent form always accepts a slip; Other payment is a request, not a second slip upload', () => {
   const portal = read('components/tenant/tenant-portal.tsx');
-  assert.doesNotMatch(portal, /OtherPaymentForm/);
-  assert.doesNotMatch(portal, /OtherPaymentCard/);
+  assert.match(portal, /OtherPaymentForm/);
+  assert.match(portal, /OtherPaymentCard/);
   assert.match(portal, /name="paymentDate"/);
   assert.match(portal, /Bank-in date/);
   const fields = read('components/tenant/payment-amount-fields.tsx');
@@ -71,6 +75,9 @@ test('tenant portal has no Other payment type choice and rent form always accept
   assert.match(actions, /bill\?\.id \?\? "unassigned"/);
   assert.match(actions, /is\("rent_bill_id", null\)/);
   const tenantAction = read('app/other-payments/actions.ts');
-  assert.match(tenantAction, /tenant_rent_only/);
+  assert.match(tenantAction, /submitter.kind === "tenant"/);
+  assert.match(tenantAction, /OTHER_PAYMENT_COLLECT_METHOD/);
+  assert.match(tenantAction, /OTHER_PAYMENT_REQUEST_FEES/);
+  assert.doesNotMatch(tenantAction, /code: "tenant_rent_only"/);
   assert.match(read('supabase/migrations/20261206143000_pending_rent_without_invoice.sql'), /payment_submissions_monthly_rent_invoice/);
 });

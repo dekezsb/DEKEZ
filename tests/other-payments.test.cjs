@@ -216,13 +216,93 @@ test('invoice settlement books the charge without changing unpaid rent', () => {
 });
 
 // ---- tenant submission ---------------------------------------------------
-test('tenants can no longer submit Other payment types; they must use Make a Payment', async () => {
+test('tenant request: lost key is RM50 collect on site with no slip', async () => {
   beforeEachCase();
-  const result = await submitOtherPayment(form());
-  assert.equal(result.ok, false);
-  assert.equal(result.code, 'tenant_rent_only');
-  assert.match(result.message, /Make a Payment/);
+  const result = await submitOtherPayment(form({ receipt: null, amount: '999', paymentMethod: 'bank_transfer' }));
+  assert.equal(result.ok, true);
+  assert.match(result.message, /RM50/);
+  const [row] = tables.payment_submissions;
+  assert.equal(row.bill_type, 'other_payment');
+  assert.equal(row.payment_type, 'key_replacement');
+  assert.equal(row.amount, 50);
+  assert.equal(row.payment_method, other.OTHER_PAYMENT_COLLECT_METHOD);
+  assert.equal(row.receipt_url, null);
+  assert.equal(row.receipt_sha256, null);
+  assert.equal(row.reference_number, null);
+  assert.equal(row.verification_status, 'pending_verification');
+  assert.equal(row.rent_bill_id, undefined);
+  assert.match(row.payment_note, /No payment slip uploaded/);
+  assert.equal(uploads.length, 0);
+  assert.equal(tables.payment_attachments.length, 0);
+  assert.equal(other.OTHER_PAYMENT_REQUEST_FEES.key_replacement, 50);
+});
+
+test('tenant request: no slip, no amount typed, other needs a description, duplicate pending is reused', async () => {
+  beforeEachCase();
+  const missing = await submitOtherPayment(form({ paymentType: 'other', receipt: null, description: '' }));
+  assert.equal(missing.ok, false);
+  assert.equal(missing.code, 'fields');
   assert.equal(tables.payment_submissions.length, 0);
+
+  const first = await submitOtherPayment(form({ paymentType: 'other', receipt: null, description: 'Parking sticker', amount: '1' }));
+  assert.equal(first.ok, true);
+  assert.equal(tables.payment_submissions[0].amount, 0);
+  assert.equal(tables.payment_submissions[0].payment_method, other.OTHER_PAYMENT_COLLECT_METHOD);
+  assert.equal(tables.payment_submissions[0].receipt_url, null);
+  assert.match(tables.payment_submissions[0].payment_note, /Parking sticker|For:/);
+
+  const again = await submitOtherPayment(form({
+    paymentType: 'other', receipt: null, description: 'Parking sticker', submissionKey: KEY2,
+  }));
+  assert.equal(again.ok, true);
+  assert.equal(again.code, 'duplicate');
+  assert.equal(tables.payment_submissions.length, 1);
+
+  const otherRoom = await submitOtherPayment(form({ tenancyId: 'ty-2', receipt: null }));
+  assert.equal(otherRoom.ok, false);
+  assert.equal(otherRoom.code, 'tenancy');
+});
+
+test('tenant request: electricity top-up is refused when the room has a smart meter box', async () => {
+  beforeEachCase();
+  tables.smart_meters.push({
+    id: 'meter-1', room_id: 'room-1', meter_type: 'electricity', provider: 'ttlock', status: 'active',
+  });
+  const result = await submitOtherPayment(form({ paymentType: 'top_up', receipt: null }));
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'meter_top_up');
+  assert.match(result.message, /Electricity Top-Up box/);
+  assert.equal(tables.payment_submissions.length, 0);
+});
+
+test('admin verifies a collect-on-site request after the fee is collected; amount 0 needs the collected amount', async () => {
+  beforeEachCase();
+  role = 'admin';
+  actor = { id: 'staff-1' };
+  pendingSlip({
+    amount: 50, payment_method: other.OTHER_PAYMENT_COLLECT_METHOD, reference_number: null, receipt_url: null,
+  });
+  const result = await review({ bankReference: '' });
+  assert.deepEqual(result, { error: null, verified: true });
+  assert.equal(tables.payments[0].amount, 50);
+  assert.equal(tables.payments[0].payment_method, other.OTHER_PAYMENT_COLLECT_METHOD);
+  assert.equal(tables.payment_submissions[0].verification_status, 'verified');
+  assert.equal(tables.payment_submissions[0].amount, 50);
+
+  beforeEachCase();
+  role = 'admin';
+  actor = { id: 'staff-1' };
+  pendingSlip({
+    payment_type: 'other', amount: 0, payment_method: other.OTHER_PAYMENT_COLLECT_METHOD,
+    reference_number: null, payment_note: 'For: Parking sticker',
+  });
+  assert.equal((await review({ bankReference: '' })).error, 'other_payment_amount');
+  assert.equal(tables.payments.length, 0);
+  const collected = await review({ bankReference: '', amountCollected: '15.00' });
+  assert.deepEqual(collected, { error: null, verified: true });
+  assert.equal(tables.payments[0].amount, 15);
+  assert.equal(tables.payment_submissions[0].amount, 15);
+  assert.equal(tables.rental_invoice_line_items[0].amount, 15);
 });
 
 // ---- staff submission ----------------------------------------------------
@@ -492,11 +572,13 @@ test('undo migration reverses the invoice line and clears the other-payment invo
   assert.match(sql, /verification_status = 'verified'/);
 });
 
-test('tenant portal has no Other payment form; staff payments page still does', () => {
+test('tenant portal has request buttons only; staff payments page still has the slip form', () => {
   const portal = read('components/tenant/tenant-portal.tsx');
-  assert.doesNotMatch(portal, /OtherPaymentCard/);
-  assert.doesNotMatch(portal, /submitOtherPayment/);
-  assert.doesNotMatch(portal, /OtherPaymentForm/);
+  assert.match(portal, /OtherPaymentCard/);
+  assert.match(portal, /submitOtherPayment/);
+  assert.match(portal, /OtherPaymentForm/);
+  assert.match(portal, /lost key:/);
+  assert.match(portal, /RM50/);
   assert.match(portal, /name="paymentDate"/);
   assert.match(portal, /uploadMonthlyPaymentProof/);
   assert.match(portal, /id="electricity-top-up"/);
@@ -509,11 +591,19 @@ test('tenant portal has no Other payment form; staff payments page still does', 
   assert.match(verification, /Other payments only/);
   assert.match(verification, /submitted_by_staff_id/);
   const form = read('components/tenant/other-payment-form.tsx');
+  assert.match(form, /mode === "tenant"/);
+  assert.match(form, /label="Lost key"/);
+  assert.match(form, /Request \$\{label\}/);
+  assert.match(form, /paymentType="key_replacement"/);
+  assert.match(form, /Do not upload a bank slip here/);
   assert.match(form, /prepareSlipForUpload/);
   assert.match(form, /heic/);
   assert.match(form, /Cash is not accepted/);
   assert.match(form, /bank transfer, DuitNow or online payment/);
   assert.doesNotMatch(form, /Other non-cash payment/);
+  const tenantBranch = form.slice(form.indexOf('if (mode === "tenant")'), form.indexOf('return (\n    <form'));
+  assert.doesNotMatch(tenantBranch, /name="receipt"/);
+  assert.doesNotMatch(tenantBranch, /name="amount"/);
   assert.match(read('lib/payments/slip-upload.ts'), /prepareRegistrationUpload/);
   assert.match(read('lib/payments/payment-category.ts'), /key_replacement/);
   assert.match(read('lib/payments/payment-category.ts'), /top_up_utilities/);
