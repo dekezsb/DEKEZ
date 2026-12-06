@@ -39,7 +39,7 @@ export function OtherPaymentForm({ mode, tenancies, action }: Props) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   const [key, setKey] = useState("");
-  const [type, setType] = useState<OtherPaymentType>("key_replacement");
+  const [type, setType] = useState<OtherPaymentType | "">("");
   const [tenancyId, setTenancyId] = useState(
     tenancies.length === 1 ? tenancies[0].id : "",
   );
@@ -54,7 +54,7 @@ export function OtherPaymentForm({ mode, tenancies, action }: Props) {
     setToday(malaysiaToday());
   }, []);
 
-  const selectedType = OTHER_PAYMENT_TYPES.find((item) => item.value === type)!;
+  const selectedType = OTHER_PAYMENT_TYPES.find((item) => item.value === type);
   const selectedTenancy = tenancies.find((item) => item.id === tenancyId);
   const useMeterBox =
     mode === "tenant" && type === "top_up" && Boolean(selectedTenancy?.hasMeterTopUp);
@@ -85,7 +85,7 @@ export function OtherPaymentForm({ mode, tenancies, action }: Props) {
       if (outcome.ok) {
         form.reset();
         setFileName("");
-        setType("key_replacement");
+        setType("");
         setTenancyId(tenancies.length === 1 ? tenancies[0].id : "");
         setKey(crypto.randomUUID());
         router.refresh();
@@ -164,16 +164,24 @@ export function OtherPaymentForm({ mode, tenancies, action }: Props) {
         <select
           className={fieldClass}
           name="paymentType"
-          onChange={(event) => setType(event.target.value as OtherPaymentType)}
+          onChange={(event) => setType(event.target.value as OtherPaymentType | "")}
+          required
           value={type}
         >
+          <option value="">Choose… (Pilih…)</option>
           {OTHER_PAYMENT_TYPES.map((item) => (
             <option key={item.value} value={item.value}>
               {item.label} — {item.shortLabel}
             </option>
           ))}
         </select>
-        <span className="mt-2 block text-sm text-gray-600">{selectedType.hint}</span>
+        {selectedType ? (
+          <span className="mt-2 block text-sm text-gray-600">{selectedType.hint}</span>
+        ) : null}
+        <span className="mt-2 block rounded-md bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">
+          Paying monthly rent? Do not use this form. Use "Make a Payment" on your Home page.
+          <span className="block font-normal">Bayar sewa bulanan? Jangan guna borang ini. Guna "Make a Payment" di halaman Utama.</span>
+        </span>
       </label>
 
       {useMeterBox ? (

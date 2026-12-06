@@ -11,6 +11,7 @@ import {
   Zap,
 } from "lucide-react";
 import { submitSmartMeterTopUp } from "@/app/smart-meter-top-up/actions";
+import { PreparedFileInput } from "@/components/tenant/prepared-file-input";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -297,20 +298,17 @@ export function ElectricityTopUpPilot({
               <span className="text-sm font-semibold text-gray-900">
                 Bank-transfer payment slip
               </span>
-              <span className="mt-2 flex min-h-16 cursor-pointer items-center gap-3 rounded-lg border-2 border-dashed border-amber-400 bg-amber-50 px-4 text-sm text-amber-900">
+              <span className="mt-2 flex min-h-16 cursor-pointer flex-wrap items-center gap-3 rounded-lg border-2 border-dashed border-amber-400 bg-amber-50 px-4 text-sm text-amber-900">
                 <Paperclip className="h-5 w-5 shrink-0" />
                 <span className="min-w-0 flex-1 font-semibold">
-                  {receiptName || "Choose an image or PDF up to 5 MB"}
+                  {receiptName || "Choose a photo or PDF (photos are made smaller automatically)"}
                 </span>
-                <input
-                  accept="image/jpeg,image/png,image/webp,application/pdf"
+                <PreparedFileInput
+                  accept="image/*,.pdf"
                   className="sr-only"
                   name="paymentSlip"
-                  onChange={(event) =>
-                    setReceiptName(event.target.files?.[0]?.name ?? "")
-                  }
+                  onFileReady={setReceiptName}
                   required
-                  type="file"
                 />
               </span>
             </label>

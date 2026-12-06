@@ -52,6 +52,7 @@ import {
 import { agreementTypeLabel } from "@/lib/tenancy/agreement-types";
 import { PaymentAmountFields } from "./payment-amount-fields";
 import { PaymentSubmitButton } from "./payment-submit-button";
+import { PreparedFileInput } from "./prepared-file-input";
 import { ReferralProgramme } from "./referral-programme";
 
 const moneyFormatter = new Intl.NumberFormat("en-MY", {
@@ -276,14 +277,13 @@ function PaymentForm({ data }: { data: NonNullable<TenantPortalData> }) {
                 <span className="text-sm font-semibold text-gray-800">
                   Transfer slip
                 </span>
-                <span className="mt-2 flex min-h-14 items-center gap-3 rounded-md border border-dashed border-[#b8892c] bg-[#fbf6e9] px-4 text-sm font-semibold text-[#8a641d]">
+                <span className="mt-2 flex min-h-14 flex-wrap items-center gap-3 rounded-md border border-dashed border-[#b8892c] bg-[#fbf6e9] px-4 py-2 text-sm font-semibold text-[#8a641d]">
                   <Paperclip className="h-4 w-4" />
-                  <input
+                  <PreparedFileInput
                     accept="image/*,.pdf"
                     className="min-w-0 flex-1 text-sm file:mr-3 file:rounded file:border-0 file:bg-[#b8892c] file:px-3 file:py-2 file:font-semibold file:text-white"
                     name="receipt"
                     required
-                    type="file"
                   />
                 </span>
               </label>
@@ -618,14 +618,13 @@ export function TenantMaintenance({
                 <span className="text-sm font-semibold text-gray-800">
                   Photo (optional)
                 </span>
-                <span className="mt-2 flex min-h-14 items-center gap-3 rounded-md border border-dashed border-[#b8892c] bg-[#fbf6e9] px-4">
+                <span className="mt-2 flex min-h-14 flex-wrap items-center gap-3 rounded-md border border-dashed border-[#b8892c] bg-[#fbf6e9] px-4 py-2">
                   <Camera className="h-5 w-5 shrink-0 text-[#b8892c]" />
-                  <input
-                    accept="image/jpeg,image/png,image/webp"
+                  <PreparedFileInput
+                    accept="image/*"
                     capture="environment"
                     className="min-w-0 flex-1 text-sm file:mr-3 file:rounded file:border-0 file:bg-[#b8892c] file:px-3 file:py-2 file:font-semibold file:text-white"
                     name="photo"
-                    type="file"
                   />
                 </span>
               </label>
