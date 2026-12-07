@@ -21,6 +21,7 @@ type BillRow = {
   retain_until: string;
   organization_id: string | null;
   tenancy_id: string | null;
+  tenant_id: string | null;
   tenant_record_id: string | null;
   property_id: string;
   room_id: string;
@@ -154,6 +155,7 @@ function billSelect() {
     "retain_until",
     "organization_id",
     "tenancy_id",
+    "tenant_id",
     "tenant_record_id",
     "property_id",
     "room_id",
@@ -318,11 +320,13 @@ async function getInvoiceReceipts(
 
 async function hydrateInvoices(
   bills: BillRow[],
-  options: { signReceiptUrls?: boolean } = {},
+  options: { signReceiptUrls?: boolean; privileged?: boolean } = {},
 ): Promise<RentalInvoiceView[]> {
   if (!bills.length) return [];
 
-  const supabase = await createClient();
+  const supabase = options.privileged
+    ? createAdminClient()
+    : await createClient();
   const propertyIds = [...new Set(bills.map((bill) => bill.property_id))];
   const roomIds = [...new Set(bills.map((bill) => bill.room_id))];
   const tenancyIds = [
@@ -642,17 +646,56 @@ export async function getHistoricalInvoiceOptions() {
   };
 }
 
-export async function getRentalInvoice(invoiceId: string) {
+async function loadAuthorizedRentBill(invoiceId: string) {
   const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return null;
+
   const { data, error } = await supabase
     .from("rent_bills")
     .select(billSelect())
     .eq("id", invoiceId)
     .maybeSingle();
+  if (!error && data) return data as unknown as BillRow;
 
-  if (error || !data) return null;
+  // The tenant portal lists invoices with the admin client, including bills
+  // that only link through the tenancy (tenant_id is null or not the profile).
+  // RLS on rent_bills only allows tenant_id = auth.uid(), so those invoices
+  // 404'd on View / Print even though they appeared in Bills.
+  const admin = createAdminClient();
+  const { data: rawBill } = await admin
+    .from("rent_bills")
+    .select(billSelect())
+    .eq("id", invoiceId)
+    .maybeSingle();
+  const bill = (rawBill ?? null) as BillRow | null;
+  if (!bill) return null;
+  if (bill.tenant_id === user.id) return bill;
+  if (!bill.tenancy_id) return null;
+
+  const { data: tenancy } = await admin
+    .from("tenancies")
+    .select("id, tenant_id")
+    .eq("id", bill.tenancy_id)
+    .maybeSingle();
+  if (!tenancy?.tenant_id) return null;
+  const { data: person } = await admin
+    .from("tenants")
+    .select("id")
+    .eq("id", tenancy.tenant_id)
+    .eq("profile_id", user.id)
+    .maybeSingle();
+  return person ? bill : null;
+}
+
+export async function getRentalInvoice(invoiceId: string) {
+  const bill = await loadAuthorizedRentBill(invoiceId);
+  if (!bill) return null;
   return (
-    await hydrateInvoices([data as unknown as BillRow], {
+    await hydrateInvoices([bill], {
+      privileged: true,
       signReceiptUrls: true,
     })
   )[0] ?? null;
