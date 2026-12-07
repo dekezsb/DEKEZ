@@ -337,7 +337,7 @@ export default async function RentalInvoicePage({ params }: PageProps) {
                   receipt.contentType?.startsWith("image/") ? (
                     <img
                       alt={`Verified payment receipt ${index + 1}`}
-                      className="mt-6 hidden max-h-[220mm] w-full object-contain print:block print:break-before-page"
+                      className="mt-6 hidden max-h-[220mm] w-full object-contain"
                       src={receipt.signedUrl}
                     />
                   ) : null}
