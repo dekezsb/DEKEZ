@@ -1,6 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { money } from "@/lib/e-tenancy";
 import { normalizePhoneNumber, phoneMatches } from "./config";
+import { pickOldestOpenRentBill } from "@/lib/payments/open-rent-bill";
 
 type SupabaseAdmin = ReturnType<typeof createAdminClient>;
 
@@ -212,15 +213,14 @@ export async function submitPaymentProofFromWhatsApp(
     };
   }
 
-  const { data: bill } = await supabase
+  const { data: openRows } = await supabase
     .from("rent_bills")
-    .select("id, tenancy_id, tenant_id, property_id, unit_id, room_id, bill_month, due_date, amount, paid_amount, status")
+    .select("id, tenancy_id, tenant_id, property_id, unit_id, room_id, bill_month, due_date, issued_at, amount, paid_amount, status, tenant_facing, removed_at, invoice_number")
     .eq("tenancy_id", tenancy.id)
     .eq("tenant_facing", true)
-    .not("status", "in", "(paid,cancelled,waived,payment_submitted,pending_verification)")
-    .order("due_date", { ascending: true })
-    .limit(1)
-    .maybeSingle();
+    .is("removed_at", null)
+    .order("bill_month", { ascending: true });
+  const bill = pickOldestOpenRentBill(openRows ?? []);
 
   if (!bill) {
     return {

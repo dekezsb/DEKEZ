@@ -380,11 +380,36 @@ export async function getTenantPortalData() {
       .lte("due_date", tenantInvoiceCutoffDate)
       .order("bill_month", { ascending: false }),
   ]);
+  const [tenancyOpenResult, directOpenResult] = await Promise.all([
+    tenancyIds.length
+      ? dataClient
+          .from("rent_bills")
+          .select(billColumns)
+          .in("tenancy_id", tenancyIds)
+          .eq("tenant_facing", true)
+          .is("removed_at", null)
+          .in("status", ["unpaid", "partially_paid"])
+          .order("bill_month", { ascending: false })
+      : Promise.resolve({ data: [], error: null }),
+    dataClient
+      .from("rent_bills")
+      .select(billColumns)
+      .eq("tenant_id", user.id)
+      .eq("tenant_facing", true)
+      .is("removed_at", null)
+      .in("status", ["unpaid", "partially_paid"])
+      .order("bill_month", { ascending: false }),
+  ]);
+  // Visible invoices stay 7 days before due date, but unpaid/partial bills
+  // are always included so a tenant can attach a rent slip before issued_at.
   bills = Array.from(
     new Map(
-      [...(tenancyBillsResult.data ?? []), ...(directBillsResult.data ?? [])].map(
-        (bill) => [bill.id, bill],
-      ),
+      [
+        ...(tenancyBillsResult.data ?? []),
+        ...(directBillsResult.data ?? []),
+        ...(tenancyOpenResult.data ?? []),
+        ...(directOpenResult.data ?? []),
+      ].map((bill) => [bill.id, bill]),
     ).values(),
   ).sort((left, right) => right.bill_month.localeCompare(left.bill_month)) as typeof bills;
   const depositPaymentMaps = await getVerifiedDepositPaymentMaps(

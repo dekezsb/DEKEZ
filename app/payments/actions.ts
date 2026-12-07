@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireRole } from "@/lib/auth/session";
 import { getCurrentUser } from "@/lib/data/organization";
-import { isTenantInvoiceVisible } from "@/lib/billing/tenant-invoice-visibility";
+import { pickOldestOpenRentBill } from "@/lib/payments/open-rent-bill";
 import { type PaymentPurpose } from "@/lib/payments/payment-purpose";
 import {
   inferUploadType,
@@ -207,37 +207,56 @@ export async function uploadMonthlyPaymentProof(formData: FormData) {
     redirect("/payments?error=proof_missing");
   }
 
-  const { data: bill } = rentBillId
-    ? await supabase
-        .from("rent_bills")
-        .select("id, tenancy_id, tenant_id, property_id, unit_id, room_id, bill_month, due_date, amount, deposit_amount, paid_amount, status")
-        .eq("id", rentBillId)
-        .in("tenancy_id", tenancyIds)
-        .maybeSingle()
-    : { data: null };
-
-  if (rentBillId && !bill) {
-    redirect("/payments?error=proof_missing");
-  }
-
   const activeTenancies = (tenancies ?? []).filter(
     (tenancy) =>
       tenancy.status === "active" && tenancy.checkout_date == null,
   );
   const requestedTenancyId = textValue(formData, "tenancyId");
-  const unassignedTenancy = !bill
-    ? requestedTenancyId
-      ? activeTenancies.find((tenancy) => tenancy.id === requestedTenancyId)
-      : activeTenancies.length === 1
-        ? activeTenancies[0]
-        : null
+  const requestedTenancy = requestedTenancyId
+    ? activeTenancies.find((tenancy) => tenancy.id === requestedTenancyId)
+    : activeTenancies.length === 1
+      ? activeTenancies[0]
+      : null;
+
+  const billSelect =
+    "id, tenancy_id, tenant_id, property_id, unit_id, room_id, bill_month, due_date, issued_at, amount, deposit_amount, paid_amount, status, tenant_facing, removed_at, invoice_number";
+  const requestedBill = rentBillId
+    ? (
+        await supabase
+          .from("rent_bills")
+          .select(billSelect)
+          .eq("id", rentBillId)
+          .in("tenancy_id", tenancyIds)
+          .maybeSingle()
+      ).data
     : null;
-  if (!bill && !unassignedTenancy) {
+  if (rentBillId && !requestedBill) {
     redirect("/payments?error=proof_missing");
   }
 
-  if (bill && !isTenantInvoiceVisible(bill.due_date)) {
-    redirect("/payments?error=proof_early");
+  const targetTenancyIdForLookup =
+    requestedBill?.tenancy_id ?? requestedTenancy?.id ?? null;
+  if (!targetTenancyIdForLookup) {
+    redirect("/payments?error=proof_missing");
+  }
+
+  const { data: openRows } = await supabase
+    .from("rent_bills")
+    .select(billSelect)
+    .eq("tenancy_id", targetTenancyIdForLookup)
+    .is("removed_at", null)
+    .eq("tenant_facing", true)
+    .order("bill_month", { ascending: true });
+  const oldestOpen = pickOldestOpenRentBill(openRows ?? []);
+  // Prefer the invoice the tenant chose when it is still open; otherwise
+  // attach to the oldest unpaid/partial bill even if issued_at is in the future.
+  const bill =
+    requestedBill && pickOldestOpenRentBill([requestedBill])
+      ? requestedBill
+      : oldestOpen;
+  const unassignedTenancy = !bill ? requestedTenancy : null;
+  if (!bill && !unassignedTenancy) {
+    redirect("/payments?error=proof_missing");
   }
 
   if (bill && ["cancelled", "waived"].includes(String(bill.status))) {
