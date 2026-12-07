@@ -837,9 +837,16 @@ export function TenantBills({
                     {money(bill.outstanding)}
                   </p>
                   </div>
-                  <Button asChild size="sm" variant="outline">
-                    <Link href={`/invoices/${bill.id}`}>View / Print</Link>
-                  </Button>
+                  <div className="flex flex-col items-stretch gap-2 sm:items-end">
+                    <Button asChild size="sm" variant="outline">
+                      <Link href={`/invoices/${bill.id}`}>View invoice</Link>
+                    </Button>
+                    <Button asChild size="sm">
+                      <a href={`/api/invoices/${bill.id}/pdf`} rel="noreferrer" target="_blank">
+                        Print / Save PDF
+                      </a>
+                    </Button>
+                  </div>
                 </div>
               </article>
             ))

@@ -77,7 +77,7 @@ export default async function RentalInvoicePage({ params }: PageProps) {
             Back
           </Link>
         </Button>
-        <InvoicePrintButton />
+        <InvoicePrintButton pdfHref={`/api/invoices/${invoice.id}/pdf`} />
       </div>
 
       <article className="invoice-sheet mx-auto min-h-[277mm] max-w-[210mm] bg-white px-8 py-9 shadow-sm print:min-h-0 print:max-w-none print:px-0 print:py-0 print:shadow-none sm:px-12">
