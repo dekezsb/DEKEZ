@@ -735,6 +735,7 @@ export async function getRentalInvoiceArchive(input: {
   if (searchText) {
     const [
       invoiceMatches,
+      aliasMatches,
       propertiesByName,
       propertiesByCode,
       roomsByName,
@@ -746,6 +747,11 @@ export async function getRentalInvoiceArchive(input: {
         .from("rent_bills")
         .select("id")
         .ilike("invoice_number", searchPattern),
+      supabase
+        .from("document_number_aliases")
+        .select("source_id")
+        .eq("source_table", "rent_bills")
+        .ilike("legacy_number", searchPattern),
       supabase
         .from("properties")
         .select("id")
@@ -774,6 +780,7 @@ export async function getRentalInvoiceArchive(input: {
 
     const searchError = [
       invoiceMatches.error,
+      aliasMatches.error,
       propertiesByName.error,
       propertiesByCode.error,
       roomsByName.error,
@@ -799,7 +806,16 @@ export async function getRentalInvoiceArchive(input: {
     const ids = (rows: Array<{ id: string }> | null) =>
       [...new Set((rows ?? []).map((row) => row.id))];
     const filterSources: Array<{ column: string; matchingIds: string[] }> = [
-      { column: "id", matchingIds: ids(invoiceMatches.data) },
+      {
+        column: "id",
+        matchingIds: ids([
+          ...(invoiceMatches.data ?? []),
+          ...((aliasMatches.data ?? [])
+            .map((row) => row.source_id)
+            .filter((id): id is string => Boolean(id))
+            .map((id) => ({ id }))),
+        ]),
+      },
       {
         column: "property_id",
         matchingIds: ids([

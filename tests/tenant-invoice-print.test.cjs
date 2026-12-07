@@ -194,3 +194,11 @@ test('a full commercial invoice with deposit lines still fits on one A4 page', a
   assert.equal(rentalInvoicePdfFilename('DINV-2026-1255'), 'DINV-2026-1255.pdf');
 });
 
+test('rental invoice search also matches old numbers through document_number_aliases', () => {
+  const source = read('lib/data/rental-invoices.ts');
+  assert.match(source, /from\("document_number_aliases"\)/);
+  assert.match(source, /ilike\("legacy_number", searchPattern\)/);
+  assert.match(source, /source_table", "rent_bills"/);
+  const portal = read('components/tenant/tenant-portal.tsx');
+  assert.doesNotMatch(portal, /searchText|invoice search/i);
+});
