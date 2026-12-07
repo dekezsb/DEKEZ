@@ -1,5 +1,5 @@
 import { requireRole } from "@/lib/auth/session";
-import { isTenantInvoiceVisible } from "@/lib/billing/tenant-invoice-visibility";
+import { tenantCanAccessOwnInvoice } from "@/lib/payments/open-rent-bill";
 import { getRentalInvoice } from "@/lib/data/rental-invoices";
 import {
   createRentalInvoicePdf,
@@ -22,7 +22,7 @@ export async function GET(_request: Request, { params }: RouteProps) {
     return new Response("Invoice not found.", { status: 404 });
   }
 
-  if (role === "tenant" && !isTenantInvoiceVisible(invoice.dueDate)) {
+  if (role === "tenant" && !tenantCanAccessOwnInvoice(invoice)) {
     return new Response(
       "This invoice is not available yet. It will open 7 days before its due date.",
       { status: 403 },

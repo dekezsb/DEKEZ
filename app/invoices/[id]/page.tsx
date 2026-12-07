@@ -14,7 +14,7 @@ import {
   ringgitInWords,
 } from "@/lib/invoices/format";
 import { statusBadgeClass } from "@/lib/status-styles";
-import { isTenantInvoiceVisible } from "@/lib/billing/tenant-invoice-visibility";
+import { tenantCanAccessOwnInvoice } from "@/lib/payments/open-rent-bill";
 import { commercialDepositSchedule } from "@/lib/tenancy/commercial-deposit-policy";
 
 type PageProps = {
@@ -41,7 +41,7 @@ export default async function RentalInvoicePage({ params }: PageProps) {
     notFound();
   }
 
-  if (role === "tenant" && !isTenantInvoiceVisible(invoice.dueDate)) {
+  if (role === "tenant" && !tenantCanAccessOwnInvoice(invoice)) {
     redirect("/payments?error=proof_early");
   }
 

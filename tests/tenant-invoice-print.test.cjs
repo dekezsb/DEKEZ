@@ -32,7 +32,7 @@ test('tenant invoice print opens a PDF instead of window.print, which fails in t
   assert.match(route, /createRentalInvoicePdf/);
   assert.match(route, /requireRole\(\["super_admin", "admin", "owner", "tenant"\]\)/);
   assert.doesNotMatch(route, /module: "rent_due_tracker"/);
-  assert.match(route, /isTenantInvoiceVisible/);
+  assert.match(route, /tenantCanAccessOwnInvoice/);
   assert.match(route, /Content-Type": "application\/pdf"/);
 });
 
