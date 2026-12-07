@@ -107,9 +107,9 @@ const errorMessages: Record<string, string> = {
   other_payment_review:
     "This is an Other payment (key replacement, top-up, deposit balance or other). Use its own Verify / Reject buttons. Do not apply it as monthly rent.",
   proof_needs_invoice:
-    "This rent slip is not attached to an invoice yet. Use \"Link to rent invoice\" first, then Verify.",
+    "This tenant has no unpaid rent invoice, so the slip cannot be verified yet. Check the invoices first.",
   other_payment_bill_pending:
-    "That rent invoice already has a slip waiting for verification. Verify or reject that one first, or choose another invoice.",
+    "This tenant's unpaid rent invoice already has another slip waiting for verification. Verify or reject that one first.",
   other_payment_no_open_rent:
     "This tenant has no unpaid rent invoice for this room, so the slip cannot be changed to monthly rent. Check the invoices first.",
   other_payment_invoice:
@@ -520,10 +520,6 @@ function buildRow(
     amountDue: money(invoiceOutstanding),
     amountSubmitted: money(submission.amount),
     amountSubmittedValue: Number(submission.amount ?? 0),
-    needsRentLink:
-      submission.bill_type === "monthly_rent" &&
-      !submission.rent_bill_id &&
-      submission.verification_status !== "verified",
     otherPayment: isOtherPaymentSubmission(submission)
       ? {
           typeLabel: otherPaymentTypeLabel(submission.payment_type),

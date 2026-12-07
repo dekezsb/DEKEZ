@@ -17,6 +17,7 @@ import {
   type ExtraChargeCategory,
 } from "@/lib/payments/extra-charges";
 import { isOtherPaymentSubmission } from "@/lib/payments/other-payment";
+import { pickOldestOpenRentBill } from "@/lib/payments/open-rent-bill";
 import {
   allocatePaymentPurpose,
   isPaymentPurpose,
@@ -165,7 +166,7 @@ async function performPaymentReview(formData: FormData, inline: boolean) {
   const supabase = await getAdmin();
   const { data: currentSubmission } = await supabase
     .from("payment_submissions")
-    .select("id, verification_status, bill_type, rent_bill_id, tenant_application_id, tenancy_id, tenant_id, tenant_record_id, property_id, room_id, payment_type, amount, payment_date, bill_month, reference_number, payment_method, receipt_sha256")
+    .select("id, verification_status, bill_type, rent_bill_id, tenant_application_id, tenancy_id, tenant_id, tenant_record_id, property_id, room_id, payment_type, amount, payment_date, bill_month, reference_number, payment_method, receipt_sha256, payment_note")
     .eq("id", submissionId)
     .single();
 
@@ -185,14 +186,6 @@ async function performPaymentReview(formData: FormData, inline: boolean) {
   if (currentSubmission.verification_status === "verified") {
     finish(returnTo, "error=already_verified");
   }
-  if (
-    decision === "verified" &&
-    currentSubmission.bill_type === "monthly_rent" &&
-    !currentSubmission.rent_bill_id
-  ) {
-    finish(returnTo, "error=proof_needs_invoice");
-  }
-
   let effectiveReference: string | null;
   try {
     effectiveReference = verificationBankReference(formData, decision, currentSubmission.reference_number);
@@ -384,6 +377,102 @@ async function performPaymentReview(formData: FormData, inline: boolean) {
 
     effectiveRentBillId = targetBill?.id ?? null;
     effectiveBillMonth = targetBill?.bill_month ?? normalizedBillMonth;
+  }
+
+  let autoLinkedInvoiceNumber: string | null = null;
+  if (
+    decision === "verified" &&
+    currentSubmission.bill_type === "monthly_rent" &&
+    !effectiveRentBillId
+  ) {
+    if (!effectiveTenancyId && currentSubmission.tenant_id) {
+      const { data: people } = await supabase
+        .from("tenants")
+        .select("id")
+        .eq("profile_id", currentSubmission.tenant_id);
+      const personIds = (people ?? []).map((person) => person.id);
+      if (personIds.length && currentSubmission.property_id && currentSubmission.room_id) {
+        const { data: rows } = await supabase
+          .from("tenancies")
+          .select("id")
+          .in("tenant_id", personIds)
+          .eq("property_id", currentSubmission.property_id)
+          .eq("room_id", currentSubmission.room_id)
+          .eq("status", "active")
+          .is("checkout_date", null)
+          .order("created_at", { ascending: false })
+          .limit(1);
+        effectiveTenancyId = rows?.[0]?.id ?? effectiveTenancyId;
+      }
+    }
+    if (!effectiveTenancyId && currentSubmission.tenant_record_id) {
+      const { data: record } = await supabase
+        .from("tenant_records")
+        .select("tenancy_id")
+        .eq("id", currentSubmission.tenant_record_id)
+        .maybeSingle();
+      effectiveTenancyId = record?.tenancy_id ?? effectiveTenancyId;
+    }
+    if (!effectiveTenancyId) {
+      finish(returnTo, "error=other_payment_tenancy");
+    }
+    const { data: openRows } = await supabase
+      .from("rent_bills")
+      .select("id, tenancy_id, bill_month, due_date, issued_at, invoice_number, amount, paid_amount, status, tenant_facing, removed_at")
+      .eq("tenancy_id", effectiveTenancyId)
+      .is("removed_at", null)
+      .eq("tenant_facing", true)
+      .order("bill_month", { ascending: true });
+    const open = (openRows ?? []).filter((row) => Boolean(pickOldestOpenRentBill([row])));
+    const { data: pendingRows } = open.length
+      ? await supabase
+          .from("payment_submissions")
+          .select("rent_bill_id")
+          .in("rent_bill_id", open.map((bill) => bill.id))
+          .eq("verification_status", "pending_verification")
+          .neq("id", submissionId)
+      : { data: [] };
+    const pendingIds = new Set((pendingRows ?? []).map((row) => row.rent_bill_id));
+    const target = pickOldestOpenRentBill(open.filter((bill) => !pendingIds.has(bill.id)));
+    if (!target) {
+      finish(
+        returnTo,
+        open.length ? "error=other_payment_bill_pending" : "error=proof_needs_invoice",
+      );
+    }
+    effectiveRentBillId = target.id;
+    effectiveBillMonth = String(target.bill_month).slice(0, 10);
+    effectiveTenancyId = target.tenancy_id ?? effectiveTenancyId;
+    autoLinkedInvoiceNumber = target.invoice_number ?? target.id;
+    const today = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kuala_Lumpur",
+    }).format(new Date());
+    const linkReason = `Linked pending rent slip to ${effectiveBillMonth.slice(0, 7)} (${autoLinkedInvoiceNumber}) by management on ${today}.`;
+    const { data: linked, error: linkError } = await supabase
+      .from("payment_submissions")
+      .update({
+        tenancy_id: effectiveTenancyId,
+        rent_bill_id: target.id,
+        bill_month: effectiveBillMonth,
+        payment_note: [currentSubmission.payment_note, linkReason].filter(Boolean).join("\n"),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", submissionId)
+      .is("rent_bill_id", null)
+      .eq("verification_status", currentSubmission.verification_status)
+      .select("id")
+      .maybeSingle();
+    if (linkError || !linked) {
+      finish(returnTo, bankReferenceResult(linkError?.message, "error=review"));
+    }
+    await supabase.from("payment_verification_audit_logs").insert({
+      payment_submission_id: submissionId,
+      action: "reassigned",
+      performed_by: user.id,
+      old_status: currentSubmission.verification_status,
+      new_status: "pending_verification",
+      reason: linkReason,
+    });
   }
 
   const receiptAmountForVerification = effectiveAmount;
@@ -632,6 +721,7 @@ async function performPaymentReview(formData: FormData, inline: boolean) {
   // Preserve the existing atomic folder-slip path for unchanged rent/deposit
   // allocations. Reference + verification succeed or roll back together.
   if (inline && decision === "verified" && currentSubmission.receipt_sha256
+    && !autoLinkedInvoiceNumber
     && !paymentDetailsWereCorrected && rentPricingMode !== "recurring"
     && verifiedAllocation && verifiedAllocation.extra === 0 && verifiedAllocation.credit === 0
     && ((effectivePaymentType === "monthly_rent" && verifiedAllocation.rent === Number(currentSubmission.amount) && verifiedAllocation.deposit === 0)
