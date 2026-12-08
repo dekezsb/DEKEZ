@@ -12,7 +12,6 @@ import {
   Image as ImageIcon,
   KeyRound,
   LockKeyhole,
-  Paperclip,
   Phone,
   ReceiptText,
   UserRound,
@@ -20,7 +19,6 @@ import {
 } from "lucide-react";
 import { createMaintenanceTicket } from "@/app/maintenance/actions";
 import { submitOtherPayment } from "@/app/other-payments/actions";
-import { uploadMonthlyPaymentProof } from "@/app/payments/actions";
 import { OtherPaymentForm } from "@/components/tenant/other-payment-form";
 import {
   isOtherPaymentSubmission,
@@ -52,7 +50,7 @@ import {
 } from "@/lib/smart-meter/top-up-access";
 import { agreementTypeLabel } from "@/lib/tenancy/agreement-types";
 import { PaymentAmountFields } from "./payment-amount-fields";
-import { PaymentSubmitButton } from "./payment-submit-button";
+import { RentSlipForm } from "./rent-slip-form";
 import { PreparedFileInput } from "./prepared-file-input";
 import { ReferralProgramme } from "./referral-programme";
 
@@ -236,7 +234,7 @@ function PaymentForm({ data }: { data: NonNullable<TenantPortalData> }) {
               </div>
             ) : null}
 
-            <form action={uploadMonthlyPaymentProof} className="space-y-5">
+            <RentSlipForm key={`${pendingSubmissions.length}-${payableBills.length}`}>
               <PaymentAmountFields
                 tenancies={data.tenancies.map((tenancy) => ({
                   id: tenancy.id,
@@ -296,24 +294,7 @@ function PaymentForm({ data }: { data: NonNullable<TenantPortalData> }) {
                   Cash payments are not accepted. A payment slip is required.
                 </span>
               </label>
-
-              <label className="block">
-                <span className="text-sm font-semibold text-gray-800">
-                  Transfer slip
-                </span>
-                <span className="mt-2 flex min-h-14 flex-wrap items-center gap-3 rounded-md border border-dashed border-[#b8892c] bg-[#fbf6e9] px-4 py-2 text-sm font-semibold text-[#8a641d]">
-                  <Paperclip className="h-4 w-4" />
-                  <PreparedFileInput
-                    accept="image/*,.pdf"
-                    className="min-w-0 flex-1 text-sm file:mr-3 file:rounded file:border-0 file:bg-[#b8892c] file:px-3 file:py-2 file:font-semibold file:text-white"
-                    name="receipt"
-                    required
-                  />
-                </span>
-              </label>
-
-              <PaymentSubmitButton />
-            </form>
+            </RentSlipForm>
         </div>
       </CardContent>
     </Card>

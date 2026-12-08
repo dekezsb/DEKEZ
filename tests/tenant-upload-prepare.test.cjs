@@ -11,7 +11,8 @@ test('tenant file uploads are shrunk in the browser before the server action', (
   assert.match(input, /DataTransfer/);
 
   const portal = read('components/tenant/tenant-portal.tsx');
-  assert.match(portal, /<PreparedFileInput[\s\S]*?name="receipt"/);
+  // Rent slips upload straight to storage (see rent-slip-upload.test.cjs).
+  assert.match(portal, /<RentSlipForm/);
   assert.match(portal, /<PreparedFileInput[\s\S]*?name="photo"/);
   assert.doesNotMatch(portal, /<input[^>]*name="receipt"/);
 
@@ -72,7 +73,7 @@ test('tenant rent form always accepts a slip; Other payment is a request, not a 
   assert.match(fields, /value="monthly_rent"/);
   assert.doesNotMatch(fields, /Other \/ Extra Charge/);
   const actions = read('app/payments/actions.ts');
-  assert.match(actions, /bill\?\.id \?\? "unassigned"/);
+  assert.match(actions, /rent_bill_id: bill\?\.id \?\? null/);
   assert.match(actions, /is\("rent_bill_id", null\)/);
   const tenantAction = read('app/other-payments/actions.ts');
   assert.match(tenantAction, /submitter.kind === "tenant"/);

@@ -580,7 +580,8 @@ test('tenant portal has request buttons only; staff payments page still has the 
   assert.match(portal, /lost key:/);
   assert.match(portal, /RM50/);
   assert.match(portal, /name="paymentDate"/);
-  assert.match(portal, /uploadMonthlyPaymentProof/);
+  assert.match(portal, /<RentSlipForm/);
+  assert.match(read('components/tenant/rent-slip-form.tsx'), /uploadMonthlyPaymentProof/);
   assert.match(portal, /id="electricity-top-up"/);
   assert.match(portal, /!isOtherPaymentSubmission\(submission\)/, 'rent pending notice ignores other payments');
   const staffPage = read('app/payments/page.tsx');
@@ -604,7 +605,7 @@ test('tenant portal has request buttons only; staff payments page still has the 
   const tenantBranch = form.slice(form.indexOf('if (mode === "tenant")'), form.indexOf('return (\n    <form'));
   assert.doesNotMatch(tenantBranch, /name="receipt"/);
   assert.doesNotMatch(tenantBranch, /name="amount"/);
-  assert.match(read('lib/payments/slip-upload.ts'), /prepareRegistrationUpload/);
+  assert.match(read('lib/payments/slip-upload.ts'), /heic-to/, 'HEIC slips are converted in the browser');
   assert.match(read('lib/payments/payment-category.ts'), /key_replacement/);
   assert.match(read('lib/payments/payment-category.ts'), /top_up_utilities/);
   assert.match(read('package.json'), /tests\/other-payments\.test\.cjs/);
