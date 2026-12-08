@@ -124,13 +124,57 @@ function PaymentForm({ data }: { data: NonNullable<TenantPortalData> }) {
       ),
     );
 
+  const totalDue = data.tenancies.reduce(
+    (total, tenancy) => total + Math.max(tenancy.outstandingAmount, 0),
+    0,
+  );
+  const oldestDue = payableBills[0];
+
   return (
-    <Card className="border-[#d8c28c]">
-      <CardHeader>
-        <CardTitle>Make a Payment</CardTitle>
-        <CardDescription>
-          Upload your transfer slip. Your balance changes after Admin verification.
-        </CardDescription>
+    <Card
+      className="overflow-hidden border-2 border-[#b8892c] shadow-md"
+      id="bayar-sewa"
+    >
+      <CardHeader className="bg-[#fbf6e9]">
+        <div className="flex items-center gap-4">
+          <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-[#b8892c] text-white">
+            <Banknote className="h-8 w-8" />
+          </span>
+          <div>
+            <CardTitle className="text-3xl font-bold">Bayar Sewa</CardTitle>
+            <CardDescription className="text-base font-semibold text-gray-700">
+              Pay Rent
+            </CardDescription>
+          </div>
+        </div>
+        <div className="mt-4 rounded-lg border border-[#d8c28c] bg-white p-4">
+          <p className="text-sm text-gray-600">
+            Jumlah perlu dibayar <span className="text-gray-500">(Amount due)</span>
+          </p>
+          <p
+            className={`mt-1 text-4xl font-bold ${
+              totalDue > 0.005 ? "text-red-700" : "text-emerald-700"
+            }`}
+          >
+            {money(totalDue)}
+          </p>
+          {oldestDue ? (
+            <p className="mt-2 text-sm text-gray-700">
+              Invois / Invoice: <strong>{oldestDue.invoice_number}</strong>
+              {" · "}
+              Tarikh akhir / Due: <strong>{date(oldestDue.due_date)}</strong>
+            </p>
+          ) : totalDue <= 0.005 ? (
+            <p className="mt-2 text-sm font-medium text-emerald-700">
+              Tiada tunggakan. Nothing due now.
+            </p>
+          ) : null}
+        </div>
+        <ol className="mt-4 space-y-1 text-base font-medium text-gray-800">
+          <li>1. Bayar sewa melalui bank / DuitNow. <span className="font-normal text-gray-600">(Pay by bank / DuitNow.)</span></li>
+          <li>2. Ambil gambar slip. <span className="font-normal text-gray-600">(Take a photo of the slip.)</span></li>
+          <li>3. Muat naik slip di bawah. <span className="font-normal text-gray-600">(Upload it below.)</span></li>
+        </ol>
       </CardHeader>
       <CardContent>
         {pendingSubmissions.length ? (
@@ -297,6 +341,8 @@ export function TenantHome({ data }: { data: NonNullable<TenantPortalData> }) {
         title={`Hello, ${data.profile.fullName}`}
       />
 
+      <PaymentForm data={data} />
+
       <div className="grid gap-4 lg:grid-cols-2">
         {data.tenancies.map((tenancy) => (
           <Card className="overflow-hidden border-[#d8c28c]" key={tenancy.id}>
@@ -420,6 +466,55 @@ export function TenantHome({ data }: { data: NonNullable<TenantPortalData> }) {
         </Card>
       ) : null}
 
+      <OtherRequestsLink />
+    </section>
+  );
+}
+
+function OtherRequestsLink() {
+  return (
+    <p className="pt-2 text-center text-sm text-gray-500">
+      <Link className="underline underline-offset-2" href="/dashboard/requests">
+        Permintaan lain (kunci hilang, elektrik) / Other requests
+      </Link>
+    </p>
+  );
+}
+
+/**
+ * Separate "Other requests" screen. Nothing here is rent: lost key, electricity
+ * top-up, deposit balance and other fees sit behind a deliberate extra step so
+ * tenants who want to pay rent are never offered them on the Home page.
+ */
+export function TenantRequests({ data }: { data: NonNullable<TenantPortalData> }) {
+  if (!data.hasTenancy || !data.tenancy) {
+    return (
+      <section className="space-y-5">
+        <PortalHeading eyebrow="Permintaan lain" title="Other requests" />
+        <UnassignedNotice />
+      </section>
+    );
+  }
+
+  return (
+    <section className="space-y-5">
+      <Link
+        className="flex min-h-16 w-full items-center justify-center gap-3 rounded-xl bg-[#b8892c] px-5 text-xl font-bold text-white shadow-md"
+        href="/dashboard#bayar-sewa"
+      >
+        <Banknote className="h-7 w-7" />
+        Bayar Sewa
+        <span className="text-base font-semibold opacity-90">(Pay Rent)</span>
+      </Link>
+
+      <PortalHeading eyebrow="Permintaan lain" title="Other requests" />
+      <p className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-base font-semibold text-amber-900">
+        Mahu bayar sewa? Jangan guna halaman ini. Tekan butang Bayar Sewa di atas.
+        <span className="mt-1 block font-normal">
+          Want to pay rent? Do not use this page. Press the Pay Rent button above.
+        </span>
+      </p>
+
       {data.tenancies.some((tenancy) =>
         hasElectricityTopUpAccess({
           provider: tenancy.electricityMeter?.provider,
@@ -463,7 +558,6 @@ export function TenantHome({ data }: { data: NonNullable<TenantPortalData> }) {
         </div>
       ) : null}
 
-      <PaymentForm data={data} />
       <OtherPaymentCard data={data} />
     </section>
   );

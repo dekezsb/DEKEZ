@@ -185,12 +185,12 @@ export function OtherPaymentForm({ mode, tenancies, action }: Props) {
             <div>
               <p className="font-semibold">Your room has a smart electricity meter.</p>
               <p className="mt-1">
-                For electricity top-up, use the Electricity Top-Up box on this page.
+                For electricity top-up, use the Electricity Top-Up box above on this page.
                 That credits the meter after the slip is checked. Other requests below
                 do not need a slip.
               </p>
               <Button asChild className="mt-3" size="sm" variant="outline">
-                <Link href="/dashboard#electricity-top-up">Open Electricity Top-Up</Link>
+                <Link href="/dashboard/requests#electricity-top-up">Open Electricity Top-Up</Link>
               </Button>
             </div>
           </div>
@@ -204,6 +204,8 @@ export function OtherPaymentForm({ mode, tenancies, action }: Props) {
               feeLabel="RM50"
               hint="Press this button. Our team will come, open the door and collect RM50. Do not upload a bank slip here."
               hintMs="Tekan butang ini. Pasukan kami akan datang, buka pintu dan kutip RM50. Jangan muat naik slip di sini."
+              confirmMs="Hantar permintaan kunci hilang? Pasukan penyelenggaraan akan datang dan kutip RM50."
+              confirmEn="Send a lost key request? The maintenance team will come and collect RM50."
               label="Lost key"
               labelMs="Kunci hilang"
               paymentType="key_replacement"
@@ -216,6 +218,8 @@ export function OtherPaymentForm({ mode, tenancies, action }: Props) {
                 feeLabel="Collect on site"
                 hint="Press this button to request an electricity top-up. Our team will follow up. Do not upload a bank slip here."
                 hintMs="Tekan butang ini untuk minta tambah elektrik. Pasukan kami akan uruskan. Jangan muat naik slip di sini."
+                confirmMs="Hantar permintaan tambah elektrik? Pasukan kami akan datang dan kutip bayaran."
+                confirmEn="Send an electricity top-up request? Our team will come and collect the payment."
                 label="Electricity top-up"
                 labelMs="Tambah elektrik"
                 paymentType="top_up"
@@ -228,6 +232,8 @@ export function OtherPaymentForm({ mode, tenancies, action }: Props) {
               feeLabel="Collect on site"
               hint="Press this button if you still need to pay a deposit balance. Our team will confirm the amount."
               hintMs="Tekan butang ini jika anda masih perlu bayar baki deposit. Pasukan kami akan sahkan jumlahnya."
+              confirmMs="Hantar permintaan baki deposit? Pasukan kami akan sahkan jumlahnya."
+              confirmEn="Send a deposit balance request? Our team will confirm the amount."
               label="Deposit balance"
               labelMs="Baki deposit"
               paymentType="deposit"
@@ -335,7 +341,7 @@ export function OtherPaymentForm({ mode, tenancies, action }: Props) {
               credits the meter after verification.
             </p>
             <Button asChild className="mt-3" size="sm" variant="outline">
-              <Link href="/dashboard#electricity-top-up">Open Electricity Top-Up</Link>
+              <Link href="/dashboard/requests#electricity-top-up">Open Electricity Top-Up</Link>
             </Button>
           </div>
         </div>
@@ -456,9 +462,67 @@ export function OtherPaymentForm({ mode, tenancies, action }: Props) {
 }
 
 
+const PAY_RENT_NOTE_MS = "Jika anda mahu bayar sewa, tekan Bayar Sewa.";
+const PAY_RENT_NOTE_EN = "If you want to pay rent, press Pay Rent.";
+
+/**
+ * Deliberate extra step. Lost key, electricity and other fees are never one tap:
+ * the tenant first sees this box, in Malay and English, with a big Pay Rent
+ * button for anyone who pressed here by mistake.
+ */
+function ConfirmRequestDialog({
+  confirmEn,
+  confirmMs,
+  onCancel,
+  onConfirm,
+}: {
+  confirmEn: string;
+  confirmMs: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <div
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 sm:items-center"
+      data-request-confirm
+      role="dialog"
+    >
+      <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 shadow-xl">
+        <p className="text-lg font-bold text-gray-950">
+          {confirmMs}
+          <span className="mt-2 block text-base font-normal text-gray-600">{confirmEn}</span>
+        </p>
+        <p className="rounded-md bg-amber-50 px-3 py-2 text-base font-semibold text-amber-900">
+          {PAY_RENT_NOTE_MS}
+          <span className="block font-normal">{PAY_RENT_NOTE_EN}</span>
+        </p>
+        <Link
+          className="flex min-h-14 w-full items-center justify-center gap-2 rounded-xl bg-[#b8892c] px-4 text-lg font-bold text-white"
+          href="/dashboard#bayar-sewa"
+        >
+          Bayar Sewa <span className="text-sm font-semibold opacity-90">(Pay Rent)</span>
+        </Link>
+        <Button className="h-11 w-full" onClick={onConfirm} type="button" variant="outline">
+          Ya, hantar <span className="ml-1 font-normal text-gray-600">(Yes, send)</span>
+        </Button>
+        <button
+          className="block w-full text-center text-sm text-gray-500 underline"
+          onClick={onCancel}
+          type="button"
+        >
+          Batal / Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function RequestButton({
   action,
   busy,
+  confirmEn,
+  confirmMs,
   feeLabel,
   hint,
   hintMs,
@@ -469,6 +533,8 @@ function RequestButton({
 }: {
   action: (formData: FormData) => Promise<void>;
   busy: boolean;
+  confirmEn: string;
+  confirmMs: string;
   feeLabel: string;
   hint: string;
   hintMs: string;
@@ -477,23 +543,44 @@ function RequestButton({
   paymentType: OtherPaymentType;
   tenancyId: string;
 }) {
+  const [confirming, setConfirming] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
   return (
-    <form action={action} className="flex flex-col rounded-lg border border-[#d8c28c] bg-[#fbf6e9] p-4">
-      <input name="tenancyId" type="hidden" value={tenancyId} />
-      <input name="paymentType" type="hidden" value={paymentType} />
-      <p className="font-semibold text-gray-900">
-        {label}{" "}
-        <span className="font-normal text-gray-600">({labelMs})</span>
-      </p>
-      <p className="mt-1 text-sm font-semibold text-[#8a641d]">{feeLabel}</p>
-      <p className="mt-2 flex-1 text-sm text-gray-700">
-        {hint}
-        <span className="mt-1 block text-gray-600">{hintMs}</span>
-      </p>
-      <Button className="mt-4 h-11 w-full" disabled={busy} type="submit">
-        {busy ? "Sending..." : `Request ${label}`}
-      </Button>
-    </form>
+    <>
+      <form action={action} className="flex flex-col rounded-lg border border-[#d8c28c] bg-[#fbf6e9] p-4" ref={formRef}>
+        <input name="tenancyId" type="hidden" value={tenancyId} />
+        <input name="paymentType" type="hidden" value={paymentType} />
+        <p className="font-semibold text-gray-900">
+          {label}{" "}
+          <span className="font-normal text-gray-600">({labelMs})</span>
+        </p>
+        <p className="mt-1 text-sm font-semibold text-[#8a641d]">{feeLabel}</p>
+        <p className="mt-2 flex-1 text-sm text-gray-700">
+          {hint}
+          <span className="mt-1 block text-gray-600">{hintMs}</span>
+        </p>
+        <Button
+          className="mt-4 h-11 w-full"
+          disabled={busy}
+          onClick={() => setConfirming(true)}
+          type="button"
+          variant="outline"
+        >
+          {busy ? "Sending..." : `Request ${label}`}
+        </Button>
+      </form>
+      {confirming ? (
+        <ConfirmRequestDialog
+          confirmEn={confirmEn}
+          confirmMs={confirmMs}
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => {
+            setConfirming(false);
+            formRef.current?.requestSubmit();
+          }}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -506,8 +593,11 @@ function OtherRequestButton({
   busy: boolean;
   tenancyId: string;
 }) {
+  const [confirming, setConfirming] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
   return (
-    <form action={action} className="flex flex-col rounded-lg border border-[#d8c28c] bg-[#fbf6e9] p-4 sm:col-span-2">
+    <>
+    <form action={action} className="flex flex-col rounded-lg border border-[#d8c28c] bg-[#fbf6e9] p-4 sm:col-span-2" ref={formRef}>
       <input name="tenancyId" type="hidden" value={tenancyId} />
       <input name="paymentType" type="hidden" value="other" />
       <p className="font-semibold text-gray-900">
@@ -531,9 +621,29 @@ function OtherRequestButton({
           type="text"
         />
       </label>
-      <Button className="mt-4 h-11 w-full sm:w-auto" disabled={busy} type="submit">
+      <Button
+        className="mt-4 h-11 w-full sm:w-auto"
+        disabled={busy}
+        onClick={() => {
+          if (formRef.current?.reportValidity()) setConfirming(true);
+        }}
+        type="button"
+        variant="outline"
+      >
         {busy ? "Sending..." : "Send request"}
       </Button>
     </form>
+    {confirming ? (
+      <ConfirmRequestDialog
+        confirmEn="Send this request? Our team will follow up and collect any fee when they attend."
+        confirmMs="Hantar permintaan ini? Pasukan kami akan uruskan dan kutip caj bila mereka datang."
+        onCancel={() => setConfirming(false)}
+        onConfirm={() => {
+          setConfirming(false);
+          formRef.current?.requestSubmit();
+        }}
+      />
+    ) : null}
+    </>
   );
 }
