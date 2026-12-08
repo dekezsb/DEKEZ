@@ -13,6 +13,7 @@ import { OtherPaymentForm } from "@/components/tenant/other-payment-form";
 import { submitOtherPaymentForTenant } from "@/app/other-payments/actions";
 import { paymentCategoryLabel } from "@/lib/payments/payment-category";
 import { createPayment } from "./actions";
+import { slipMessages } from "@/lib/payments/slip-submission";
 
 const ringgitFormatter = new Intl.NumberFormat("en-MY", {
   style: "currency",
@@ -38,12 +39,15 @@ const errorMessages: Record<string, string> = {
   create: "Payment could not be saved.",
   tenancy: "Choose a tenant with an active tenancy before recording payment.",
   deposit_amount: "Deposit payment cannot exceed the remaining required deposit.",
-  proof_missing: "Please choose a bill, enter amount and upload a receipt.",
-  proof_upload: "Payment receipt upload failed. Please try again, or send the slip to Management on WhatsApp.",
-  proof_file_type: "This file type cannot be used. Please attach a JPG, PNG or WebP photo, or a PDF. A screenshot of the slip also works.",
-  proof_file_size: "This file is too large. Please attach a smaller photo or PDF, or take a screenshot of the slip.",
-  proof_create: "Payment proof could not be submitted.",
-  proof_closed: "This rental invoice is already closed and cannot accept another payment slip.",
+  proof_missing: "Sila pilih bil, isi jumlah dan pilih slip. (Please choose a bill, enter the amount and attach the slip.)",
+  proof_upload: slipMessages.failed,
+  proof_failed: slipMessages.failed,
+  proof_create: slipMessages.failed,
+  proof_duplicate: slipMessages.duplicate,
+  proof_amount_split: slipMessages.amountShort,
+  proof_file_type: slipMessages.fileUnreadable,
+  proof_file_size: slipMessages.fileTooLarge,
+  proof_closed: slipMessages.closed,
   proof_early: "This invoice is not available yet. It will open 7 days before its due date.",
 };
 
@@ -59,7 +63,7 @@ export default async function PaymentsPage({ searchParams }: PaymentsPageProps) 
         error={
           params.error
             ? (errorMessages[params.error] ??
-              "Payment proof could not be submitted.")
+              slipMessages.failed)
             : undefined
         }
         proofSubmitted={params.proof === "1"}

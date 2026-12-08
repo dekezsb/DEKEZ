@@ -8,9 +8,21 @@ import { getCurrentUser } from "@/lib/data/organization";
 import { pickOldestOpenRentBill } from "@/lib/payments/open-rent-bill";
 import { type PaymentPurpose } from "@/lib/payments/payment-purpose";
 import {
-  inferUploadType,
-  registrationUploadTypes,
-} from "@/lib/registration/upload-files";
+  SLIP_MAX_BYTES,
+  isOwnRentSlipPath,
+  rentSlipStoragePath,
+  resolveSlipType,
+  slipFileName,
+  slipFingerprintFromPath,
+  slipProblem,
+} from "@/lib/payments/slip-file";
+import {
+  billOutstanding,
+  selectedBillIds,
+  slipBillState,
+  splitSlipAmount,
+} from "@/lib/payments/slip-submission";
+import { createHash, randomUUID } from "node:crypto";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -143,11 +155,132 @@ async function getAdmin() {
   }
 }
 
+const RECEIPT_BUCKET = "payment-receipts";
+const TENANT_PAYMENT_METHODS = ["bank_transfer", "duitnow", "online_payment", "other"];
+
 function fileValue(formData: FormData, key: string) {
   const value = formData.get(key);
   return value instanceof File && value.size > 0 ? value : null;
 }
 
+type SlipLogDetails = {
+  reason: string;
+  tenantUserId?: string | null;
+  fileSize?: number | null;
+  fileType?: string | null;
+  [key: string]: unknown;
+};
+
+/** Server-side record of a tenant slip that could not be saved. No secrets, no file contents. */
+function logSlipFailure(details: SlipLogDetails) {
+  console.error("[rent-slip-upload] failed", {
+    ...details,
+    reason: String(details.reason).slice(0, 300),
+    at: new Date().toISOString(),
+  });
+}
+
+/**
+ * Step 1 of a tenant rent slip upload. Issues a one-time signed URL so the
+ * browser sends the file straight to Supabase Storage. The file never passes
+ * through the Vercel function, so the ~4.5 MB request limit does not apply;
+ * storage itself allows up to 10 MB for JPG, PNG, WebP and PDF.
+ */
+export async function createRentSlipUpload(input: {
+  size: number;
+  type: string;
+  sha256?: string | null;
+}): Promise<
+  { ok: true; path: string; token: string } | { ok: false; code: string }
+> {
+  await requireRole(["tenant"], { module: "payments", level: "manage" });
+  const user = await getCurrentUser();
+  const size = Number(input?.size);
+  const type = String(input?.type ?? "");
+  if (!user) {
+    logSlipFailure({ reason: "upload_ticket_no_user", fileSize: size, fileType: type });
+    return { ok: false, code: "session" };
+  }
+  const problem = slipProblem({ size, type });
+  if (problem) {
+    logSlipFailure({ reason: `upload_ticket_${problem}`, tenantUserId: user.id, fileSize: size, fileType: type });
+    return { ok: false, code: problem };
+  }
+  const path = rentSlipStoragePath({
+    userId: user.id,
+    sha256: input?.sha256,
+    type,
+    uniqueId: randomUUID(),
+  });
+  const supabase = await getAdmin();
+  const { data, error } = await supabase.storage
+    .from(RECEIPT_BUCKET)
+    .createSignedUploadUrl(path);
+  if (error || !data?.token) {
+    logSlipFailure({
+      reason: `upload_ticket_storage: ${error?.message ?? "no token"}`,
+      tenantUserId: user.id,
+      fileSize: size,
+      fileType: type,
+    });
+    return { ok: false, code: "storage" };
+  }
+  return { ok: true, path, token: data.token };
+}
+
+/**
+ * The browser reports a slip it could not prepare or upload (for example a
+ * photo format the phone cannot convert) so admin can see it in the logs.
+ */
+export async function logRentSlipUploadFailure(input: {
+  stage: string;
+  reason: string;
+  size?: number;
+  type?: string;
+  browser?: string;
+}) {
+  await requireRole(["tenant"], { module: "payments", level: "manage" });
+  const user = await getCurrentUser();
+  logSlipFailure({
+    reason: `client_${String(input?.stage ?? "unknown").slice(0, 40)}: ${String(input?.reason ?? "")}`,
+    tenantUserId: user?.id ?? null,
+    fileSize: Number.isFinite(Number(input?.size)) ? Number(input?.size) : null,
+    fileType: String(input?.type ?? "").slice(0, 80) || null,
+    browser: String(input?.browser ?? "").slice(0, 200) || null,
+  });
+}
+
+type RentBillRow = {
+  id: string;
+  tenancy_id: string;
+  tenant_id: string | null;
+  property_id: string | null;
+  unit_id: string | null;
+  room_id: string | null;
+  bill_month: string | null;
+  due_date: string | null;
+  issued_at: string | null;
+  amount: number | string | null;
+  deposit_amount: number | string | null;
+  paid_amount: number | string | null;
+  status: string | null;
+  tenant_facing: boolean | null;
+  removed_at: string | null;
+  invoice_number: string | null;
+};
+
+/**
+ * Step 2 of a tenant rent slip upload: records the slip for verification.
+ *
+ * - Usually receives `receiptPath`, a file the browser already put in storage
+ *   with a ticket from createRentSlipUpload. As a fallback (direct upload
+ *   blocked) it still accepts the file itself in `receipt`.
+ * - `rentBillIds` may hold several bills: one slip that pays two months or
+ *   two rooms creates one submission per bill, all pointing at the same file.
+ * - Only blocks when a ticked bill already has a slip waiting for
+ *   verification, or is already paid/closed. The same file or bank reference
+ *   on different bills is always allowed.
+ */
 export async function uploadMonthlyPaymentProof(formData: FormData) {
   await requireRole(["tenant"], {
     module: "payments",
@@ -155,148 +288,25 @@ export async function uploadMonthlyPaymentProof(formData: FormData) {
   });
 
   const user = await getCurrentUser();
-  const rentBillId = textValue(formData, "rentBillId");
   const amount = numberValue(formData, "amount");
   const paymentPurpose: PaymentPurpose = "monthly_rent";
   const paymentMethod = textValue(formData, "paymentMethod") || "bank_transfer";
-  const allowedTenantPaymentMethods = [
-    "bank_transfer",
-    "duitnow",
-    "online_payment",
-    "other",
-  ];
-  const receipt = fileValue(formData, "receipt");
+  const receiptPathInput = textValue(formData, "receiptPath");
+  const receiptFile = fileValue(formData, "receipt");
+  const reportedSize = numberValue(formData, "receiptSize");
+  let fileSize: number | null = receiptFile?.size ?? (reportedSize || null);
+  let fileType: string | null =
+    textValue(formData, "receiptType") || receiptFile?.type || null;
+  const log = (reason: string, extra: Record<string, unknown> = {}) =>
+    logSlipFailure({ reason, tenantUserId: user?.id ?? null, fileSize, fileType, ...extra });
 
-  if (
-    !user ||
-    amount <= 0 ||
-    !receipt ||
-    !allowedTenantPaymentMethods.includes(paymentMethod)
-  ) {
+  if (!user || (!receiptPathInput && !receiptFile)) {
+    log(!user ? "no_user" : "no_receipt");
     redirect("/payments?error=proof_missing");
   }
-
-  // The browser shrinks photos before sending. This catches a file that still
-  // is not usable, with a clear message instead of a generic upload failure.
-  const receiptType = inferUploadType(receipt.name, receipt.type);
-  if (!(registrationUploadTypes as readonly string[]).includes(receiptType)) {
-    redirect("/payments?error=proof_file_type");
-  }
-  if (receipt.size > 3.5 * 1024 * 1024) {
-    redirect("/payments?error=proof_file_size");
-  }
-
-  const supabase = await getAdmin();
-  const { data: tenantRecords } = await supabase
-    .from("tenants")
-    .select("id")
-    .eq("profile_id", user.id);
-  const tenantIds = (tenantRecords ?? []).map((tenant) => tenant.id);
-
-  if (!tenantIds.length) {
+  if (amount <= 0 || !TENANT_PAYMENT_METHODS.includes(paymentMethod)) {
+    log("bad_amount_or_method", { amount, paymentMethod });
     redirect("/payments?error=proof_missing");
-  }
-
-  const { data: tenancies } = await supabase
-    .from("tenancies")
-    .select("id, property_id, unit_id, room_id, status, checkout_date")
-    .in("tenant_id", tenantIds);
-  const tenancyIds = (tenancies ?? []).map((tenancy) => tenancy.id);
-
-  if (!tenancyIds.length) {
-    redirect("/payments?error=proof_missing");
-  }
-
-  const activeTenancies = (tenancies ?? []).filter(
-    (tenancy) =>
-      tenancy.status === "active" && tenancy.checkout_date == null,
-  );
-  const requestedTenancyId = textValue(formData, "tenancyId");
-  const requestedTenancy = requestedTenancyId
-    ? activeTenancies.find((tenancy) => tenancy.id === requestedTenancyId)
-    : activeTenancies.length === 1
-      ? activeTenancies[0]
-      : null;
-
-  const billSelect =
-    "id, tenancy_id, tenant_id, property_id, unit_id, room_id, bill_month, due_date, issued_at, amount, deposit_amount, paid_amount, status, tenant_facing, removed_at, invoice_number";
-  const requestedBill = rentBillId
-    ? (
-        await supabase
-          .from("rent_bills")
-          .select(billSelect)
-          .eq("id", rentBillId)
-          .in("tenancy_id", tenancyIds)
-          .maybeSingle()
-      ).data
-    : null;
-  if (rentBillId && !requestedBill) {
-    redirect("/payments?error=proof_missing");
-  }
-
-  const targetTenancyIdForLookup =
-    requestedBill?.tenancy_id ?? requestedTenancy?.id ?? null;
-  if (!targetTenancyIdForLookup) {
-    redirect("/payments?error=proof_missing");
-  }
-
-  const { data: openRows } = await supabase
-    .from("rent_bills")
-    .select(billSelect)
-    .eq("tenancy_id", targetTenancyIdForLookup)
-    .is("removed_at", null)
-    .eq("tenant_facing", true)
-    .order("bill_month", { ascending: true });
-  const oldestOpen = pickOldestOpenRentBill(openRows ?? []);
-  // Prefer the invoice the tenant chose when it is still open; otherwise
-  // attach to the oldest unpaid/partial bill even if issued_at is in the future.
-  const bill =
-    requestedBill && pickOldestOpenRentBill([requestedBill])
-      ? requestedBill
-      : oldestOpen;
-  const unassignedTenancy = !bill ? requestedTenancy : null;
-  if (!bill && !unassignedTenancy) {
-    redirect("/payments?error=proof_missing");
-  }
-
-  if (bill && ["cancelled", "waived"].includes(String(bill.status))) {
-    redirect("/payments?error=proof_closed");
-  }
-
-  if (bill) {
-    const rentOutstanding = Math.max(
-      Number(bill.amount ?? 0) - Number(bill.paid_amount ?? 0),
-      0,
-    );
-    if (rentOutstanding <= 0.005) {
-      redirect("/payments?error=proof_closed");
-    }
-
-    const { data: existingSubmission } = await supabase
-      .from("payment_submissions")
-      .select("id")
-      .eq("rent_bill_id", bill.id)
-      .eq("verification_status", "pending_verification")
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    if (existingSubmission) {
-      redirect("/payments?proof=1");
-    }
-  } else if (unassignedTenancy) {
-    const { data: existingUnassigned } = await supabase
-      .from("payment_submissions")
-      .select("id")
-      .eq("tenancy_id", unassignedTenancy.id)
-      .eq("bill_type", "monthly_rent")
-      .is("rent_bill_id", null)
-      .eq("verification_status", "pending_verification")
-      .limit(1)
-      .maybeSingle();
-    if (existingUnassigned) {
-      redirect("/payments?proof=1");
-    }
   }
 
   const proofDateCheck = checkPaymentDate(textValue(formData, "paymentDate"));
@@ -304,65 +314,268 @@ export async function uploadMonthlyPaymentProof(formData: FormData) {
     redirect(`/payments?error=${proofDateCheck.error}`);
   }
 
-  const targetTenancyId = bill?.tenancy_id ?? unassignedTenancy!.id;
-  const targetPropertyId = bill?.property_id ?? unassignedTenancy!.property_id;
-  const targetUnitId = bill?.unit_id ?? unassignedTenancy!.unit_id;
-  const targetRoomId = bill?.room_id ?? unassignedTenancy!.room_id;
-  const safeName = receipt.name.replace(/[^a-zA-Z0-9._-]/g, "-");
-  const path = `${user.id}/${bill?.id ?? "unassigned"}/${paymentPurpose}-${Date.now()}-${safeName}`;
-  const bytes = Buffer.from(await receipt.arrayBuffer());
-  const { error: uploadError } = await supabase.storage.from("payment-receipts").upload(path, bytes, {
-    contentType: receiptType,
-    upsert: true,
-  });
+  const supabase = await getAdmin();
+  const storage = supabase.storage.from(RECEIPT_BUCKET);
 
-  if (uploadError) {
-    redirect("/payments?error=proof_upload");
+  // ---- 1. Make sure the slip file is in storage ---------------------------
+  let receiptPath = "";
+  let receiptName = textValue(formData, "receiptName") || "slip";
+  let uploadedHere = false;
+
+  if (receiptPathInput) {
+    if (!isOwnRentSlipPath(user.id, receiptPathInput)) {
+      log("receipt_path_not_owned", { receiptPath: receiptPathInput.slice(0, 120) });
+      redirect("/payments?error=proof_failed");
+    }
+    receiptPath = receiptPathInput;
+    const info = await storage.info(receiptPath).catch(() => ({ data: null, error: { message: "info failed" } }));
+    if (info.error || !info.data) {
+      // Older storage APIs may not have /info; a signed URL only works for an existing file.
+      const signed = await storage.createSignedUrl(receiptPath, 60);
+      if (signed.error || !signed.data?.signedUrl) {
+        log("receipt_not_in_storage", { infoError: info.error?.message, signError: signed.error?.message });
+        redirect("/payments?error=proof_failed");
+      }
+    } else {
+      const meta = info.data as { size?: number | null; contentType?: string | null };
+      if (typeof meta.size === "number" && meta.size > 0) fileSize = meta.size;
+      if (meta.contentType) fileType = meta.contentType;
+    }
+    fileType = resolveSlipType(receiptName, fileType ?? "") || fileType;
+  } else if (receiptFile) {
+    const bytes = Buffer.from(await receiptFile.arrayBuffer());
+    const type = resolveSlipType(receiptFile.name, receiptFile.type, bytes.subarray(0, 32));
+    fileType = type || receiptFile.type || null;
+    fileSize = bytes.length;
+    const problem = slipProblem({ size: bytes.length, type }, SLIP_MAX_BYTES);
+    if (problem) {
+      log(`fallback_file_${problem}`, { declaredType: receiptFile.type });
+      redirect(`/payments?error=${problem === "too_large" ? "proof_file_size" : "proof_file_type"}`);
+    }
+    receiptName = slipFileName(receiptFile.name, type);
+    receiptPath = rentSlipStoragePath({
+      userId: user.id,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      type,
+      uniqueId: randomUUID(),
+    });
+    const { error: uploadError } = await storage.upload(receiptPath, bytes, {
+      contentType: type,
+      upsert: false,
+    });
+    if (uploadError) {
+      log(`fallback_storage_upload: ${uploadError.message}`);
+      redirect("/payments?error=proof_failed");
+    }
+    uploadedHere = true;
   }
 
-  const { data: submission, error } = await supabase
+  // A slip already recorded under this exact path means this request is a
+  // repeat (double tap, retry after a lost response): treat it as success.
+  const { data: samePathRows } = await supabase
     .from("payment_submissions")
-    .insert({
+    .select("id")
+    .eq("receipt_url", receiptPath)
+    .limit(1);
+  if (samePathRows?.length) {
+    redirect("/payments?proof=1");
+  }
+
+  // Remove a slip file nobody uses, then show the reason.
+  const discardAndRedirect = async (url: string): Promise<never> => {
+    await storage.remove([receiptPath]).catch(() => undefined);
+    redirect(url);
+  };
+
+  // ---- 2. Work out which bill(s) this slip is for ------------------------
+  const { data: tenantRecords } = await supabase
+    .from("tenants")
+    .select("id")
+    .eq("profile_id", user.id);
+  const tenantIds = (tenantRecords ?? []).map((tenant) => tenant.id);
+  if (!tenantIds.length) {
+    log("no_tenant_record");
+    await discardAndRedirect("/payments?error=proof_missing");
+  }
+
+  const { data: tenancies } = await supabase
+    .from("tenancies")
+    .select("id, property_id, unit_id, room_id, status, checkout_date")
+    .in("tenant_id", tenantIds);
+  const tenancyIds = (tenancies ?? []).map((tenancy) => tenancy.id);
+  if (!tenancyIds.length) {
+    log("no_tenancy", { tenantIds });
+    await discardAndRedirect("/payments?error=proof_missing");
+  }
+
+  const activeTenancies = (tenancies ?? []).filter(
+    (tenancy) => tenancy.status === "active" && tenancy.checkout_date == null,
+  );
+  const billSelect =
+    "id, tenancy_id, tenant_id, property_id, unit_id, room_id, bill_month, due_date, issued_at, amount, deposit_amount, paid_amount, status, tenant_facing, removed_at, invoice_number";
+  const billIds = selectedBillIds([
+    ...formData.getAll("rentBillIds"),
+    ...formData.getAll("rentBillId"),
+  ]);
+
+  let targetBills: RentBillRow[] = [];
+  let unassignedTenancy: (typeof activeTenancies)[number] | null = null;
+
+  if (billIds.length) {
+    const { data: chosen } = await supabase
+      .from("rent_bills")
+      .select(billSelect)
+      .in("id", billIds)
+      .in("tenancy_id", tenancyIds);
+    const chosenRows = (chosen ?? []) as RentBillRow[];
+    if (chosenRows.length !== billIds.length) {
+      log("bill_not_found", { billIds, found: chosenRows.map((bill) => bill.id) });
+      await discardAndRedirect("/payments?error=proof_missing");
+    }
+    const { data: pendingRows } = await supabase
+      .from("payment_submissions")
+      .select("rent_bill_id, verification_status")
+      .in("rent_bill_id", billIds)
+      .eq("verification_status", "pending_verification");
+    const states = chosenRows.map((bill) => slipBillState(bill, pendingRows ?? []));
+    if (states.includes("pending")) {
+      await discardAndRedirect("/payments?error=proof_duplicate");
+    }
+    if (states.includes("closed")) {
+      await discardAndRedirect("/payments?error=proof_closed");
+    }
+    targetBills = chosenRows
+      .slice()
+      .sort((left, right) =>
+        String(left.bill_month ?? "").localeCompare(String(right.bill_month ?? "")) ||
+        billIds.indexOf(left.id) - billIds.indexOf(right.id),
+      );
+  } else {
+    // No bill on screen (none issued yet, or every open bill already has a
+    // slip waiting). Attach to the oldest open bill without a waiting slip,
+    // otherwise keep it unassigned for admin to link.
+    const requestedTenancyId = textValue(formData, "tenancyId");
+    const tenancy = requestedTenancyId
+      ? activeTenancies.find((row) => row.id === requestedTenancyId)
+      : activeTenancies.length === 1
+        ? activeTenancies[0]
+        : null;
+    if (!tenancy) {
+      log("no_target_tenancy", { requestedTenancyId, active: activeTenancies.length });
+      await discardAndRedirect("/payments?error=proof_missing");
+    }
+    const { data: openRows } = await supabase
+      .from("rent_bills")
+      .select(billSelect)
+      .eq("tenancy_id", tenancy!.id)
+      .is("removed_at", null)
+      .eq("tenant_facing", true)
+      .order("bill_month", { ascending: true });
+    const openIds = (openRows ?? []).map((bill) => bill.id);
+    const { data: pendingRows } = openIds.length
+      ? await supabase
+          .from("payment_submissions")
+          .select("rent_bill_id, verification_status")
+          .in("rent_bill_id", openIds)
+          .eq("verification_status", "pending_verification")
+      : { data: [] };
+    const free = ((openRows ?? []) as RentBillRow[]).filter(
+      (bill) => slipBillState(bill, pendingRows ?? []) === "ok",
+    );
+    const oldest = pickOldestOpenRentBill(
+      free.map((bill) => ({ ...bill, bill_month: bill.bill_month ?? "", amount: bill.amount ?? 0, paid_amount: bill.paid_amount ?? 0, status: String(bill.status) })),
+    );
+    if (oldest) {
+      targetBills = [free.find((bill) => bill.id === oldest.id)!];
+    } else {
+      unassignedTenancy = tenancy!;
+      const fingerprint = slipFingerprintFromPath(receiptPath);
+      if (fingerprint) {
+        const { data: waiting } = await supabase
+          .from("payment_submissions")
+          .select("id, receipt_url")
+          .eq("tenancy_id", tenancy!.id)
+          .eq("bill_type", "monthly_rent")
+          .is("rent_bill_id", null)
+          .eq("verification_status", "pending_verification");
+        if ((waiting ?? []).some((row) => slipFingerprintFromPath(row.receipt_url) === fingerprint)) {
+          await discardAndRedirect("/payments?error=proof_duplicate");
+        }
+      }
+    }
+  }
+
+  // ---- 3. Split the amount and save one submission per bill --------------
+  const plan = targetBills.length
+    ? splitSlipAmount(
+        amount,
+        targetBills.map((bill) => ({ id: bill.id, outstanding: billOutstanding(bill) })),
+      )
+    : [{ billId: null as string | null, amount }];
+  if (!plan) {
+    await discardAndRedirect("/payments?error=proof_amount_split");
+  }
+
+  const referenceNumber = textValue(formData, "referenceNumber") || null;
+  const rows = plan!.map((part) => {
+    const bill = targetBills.find((row) => row.id === part.billId) ?? null;
+    // Room details come from the bill, or from the room when unassigned.
+    // (Not `??`: a bill's unit_id is often null and must stay null.)
+    const source = bill ?? unassignedTenancy!;
+    return {
       tenant_id: user.id,
-      tenancy_id: targetTenancyId,
+      tenancy_id: bill ? bill.tenancy_id : unassignedTenancy!.id,
       rent_bill_id: bill?.id ?? null,
-      property_id: targetPropertyId,
-      unit_id: targetUnitId,
-      room_id: targetRoomId,
+      property_id: source.property_id,
+      unit_id: source.unit_id,
+      room_id: source.room_id,
       bill_month: bill?.bill_month ?? null,
       bill_type: "monthly_rent",
       payment_type: paymentPurpose,
-      amount,
+      amount: part.amount,
       payment_date: proofDateCheck.date,
       payment_method: paymentMethod,
-      reference_number: textValue(formData, "referenceNumber") || null,
-      receipt_url: path,
+      reference_number: referenceNumber,
+      receipt_url: receiptPath,
       verification_status: "pending_verification",
-    })
-    .select("id")
-    .single();
-
-  if (error || !submission) {
-    await supabase.storage.from("payment-receipts").remove([path]);
-    if (error?.code === "23505") {
-      redirect("/payments?proof=1");
-    }
-    redirect("/payments?error=proof_create");
-  }
-
-  await supabase.from("payment_attachments").insert({
-    payment_submission_id: submission.id,
-    tenant_id: user.id,
-    file_path: path,
-    file_name: receipt.name,
-    content_type: receiptType,
+    };
   });
 
-  if (bill) {
+  // One insert statement: either every bill gets its row or none does.
+  const { data: submissions, error } = await supabase
+    .from("payment_submissions")
+    .insert(rows)
+    .select("id, rent_bill_id");
+
+  if (error || !submissions?.length) {
+    if (error?.code === "23505") {
+      await discardAndRedirect("/payments?error=proof_duplicate");
+    }
+    log(`insert_failed: ${error?.code ?? ""} ${error?.message ?? "no rows"}`, {
+      bills: targetBills.map((bill) => bill.id),
+      uploadedHere,
+    });
+    await discardAndRedirect("/payments?error=proof_failed");
+  }
+
+  await supabase.from("payment_attachments").insert(
+    submissions!.map((submission) => ({
+      payment_submission_id: submission.id,
+      tenant_id: user.id,
+      file_path: receiptPath,
+      file_name: receiptName,
+      content_type: fileType,
+    })),
+  );
+
+  if (targetBills.length) {
     await supabase
       .from("rent_bills")
       .update({ status: "payment_submitted", updated_at: new Date().toISOString() })
-      .eq("id", bill.id);
+      .in(
+        "id",
+        targetBills.map((bill) => bill.id),
+      );
   }
 
   revalidatePath("/payments");
