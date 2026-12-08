@@ -182,6 +182,27 @@ export async function POST(request: NextRequest) {
           email,
           password: pinPassword ?? password,
         });
+        // The PIN password is derived from SUPABASE_SERVICE_ROLE_KEY. When that
+        // key is rotated, every stored PIN password stops matching. For a
+        // current tenant who typed their correct initial PIN, store the freshly
+        // derived password and try once more.
+        if (
+          pinPassword &&
+          signInResult.error?.code === "invalid_credentials" &&
+          profileLookup.role === "tenant"
+        ) {
+          const resynced = await (await tenantLogin()).resyncTenantPinPassword({
+            profileId: profileLookup.id,
+            pinPassword,
+            admin,
+          });
+          if (resynced) {
+            signInResult = await supabase.auth.signInWithPassword({
+              email,
+              password: pinPassword,
+            });
+          }
+        }
       }
     }
   }

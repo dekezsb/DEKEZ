@@ -137,3 +137,47 @@ export async function restoreTenantLoginIfCurrent(
     return "failed";
   }
 }
+
+/**
+ * Re-store the derived PIN password for a CURRENT tenant who just entered the
+ * correct initial PIN but was refused with "invalid credentials" (the pepper,
+ * SUPABASE_SERVICE_ROLE_KEY, changed). Never touches staff/admin/owner
+ * accounts, banned (checked-out) accounts or tenants without a current tenancy.
+ */
+export async function resyncTenantPinPassword(input: {
+  profileId: string;
+  pinPassword: string;
+  admin?: AdminClient;
+}): Promise<boolean> {
+  try {
+    const admin = input.admin ?? createAdminClient();
+    const [{ data: existing, error: userError }, { data: profile, error: profileError }] =
+      await Promise.all([
+        admin.auth.admin.getUserById(input.profileId),
+        admin.from("profiles").select("role").eq("id", input.profileId).maybeSingle(),
+      ]);
+    if (userError || profileError || !existing?.user) return false;
+    const authRole = existing.user.app_metadata?.role as string | null | undefined;
+    if (
+      !["tenant", null, undefined].includes(authRole) ||
+      String(profile?.role ?? "") !== "tenant"
+    ) {
+      return false;
+    }
+    const bannedUntil = (existing.user as { banned_until?: string | null }).banned_until;
+    if (isBannedNow(bannedUntil)) return false;
+    const tenancies = await tenanciesForProfile(admin, input.profileId);
+    if (!tenancies.some(isCurrentTenancy)) return false;
+    const { error } = await admin.auth.admin.updateUserById(input.profileId, {
+      password: input.pinPassword,
+    });
+    if (error) {
+      console.error("Tenant PIN password could not be re-synced.", { profileId: input.profileId, error });
+      return false;
+    }
+    return true;
+  } catch (error) {
+    console.error("Tenant PIN password re-sync failed.", { profileId: input.profileId, error });
+    return false;
+  }
+}
