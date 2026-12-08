@@ -31,6 +31,11 @@ function topUpResult(result: string) {
   return `/dashboard?${result}`;
 }
 
+// Tenants top up from the separate "Other requests" page, so results go back there.
+function tenantTopUpResult(result: string) {
+  return `/dashboard/requests?${result}`;
+}
+
 function malaysiaToday() {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kuala_Lumpur",
@@ -40,6 +45,7 @@ function malaysiaToday() {
 async function requireElectricityTopUpMeter(
   supabase: ReturnType<typeof createAdminClient>,
   tenancy: { property_id: string; room_id: string },
+  resultUrl: (result: string) => string = topUpResult,
 ) {
   const { data: meter } = await supabase
     .from("smart_meters")
@@ -58,7 +64,7 @@ async function requireElectricityTopUpMeter(
       hasElectricityMeter: Boolean(meter?.id),
     })
   ) {
-    redirect(topUpResult("topup_error=access"));
+    redirect(resultUrl("topup_error=access"));
   }
 
   return meter;
@@ -84,7 +90,7 @@ export async function submitSmartMeterTopUp(formData: FormData) {
     slip.size > 5 * 1024 * 1024 ||
     !allowedSlipTypes.has(slip.type)
   ) {
-    redirect(topUpResult("topup_error=invalid"));
+    redirect(tenantTopUpResult("topup_error=invalid"));
   }
 
   const supabase = createAdminClient();
@@ -99,10 +105,10 @@ export async function submitSmartMeterTopUp(formData: FormData) {
     tenancy.status !== "active" ||
     ["completed", "terminated"].includes(String(tenancy.billing_status))
   ) {
-    redirect(topUpResult("topup_error=tenancy"));
+    redirect(tenantTopUpResult("topup_error=tenancy"));
   }
 
-  const meter = await requireElectricityTopUpMeter(supabase, tenancy);
+  const meter = await requireElectricityTopUpMeter(supabase, tenancy, tenantTopUpResult);
 
   const [{ data: tenant }, { data: existingRequest }] =
     await Promise.all([
@@ -127,7 +133,7 @@ export async function submitSmartMeterTopUp(formData: FormData) {
 
   if (!tenant || existingRequest) {
     redirect(
-      topUpResult(existingRequest ? "topup_error=pending" : "topup_error=access"),
+      tenantTopUpResult(existingRequest ? "topup_error=pending" : "topup_error=access"),
     );
   }
 
@@ -141,7 +147,7 @@ export async function submitSmartMeterTopUp(formData: FormData) {
     });
 
   if (uploadError) {
-    redirect(topUpResult("topup_error=upload"));
+    redirect(tenantTopUpResult("topup_error=upload"));
   }
 
   const { data: createdRequest, error: createError } = await supabase
@@ -166,7 +172,7 @@ export async function submitSmartMeterTopUp(formData: FormData) {
 
   if (createError || !createdRequest) {
     await supabase.storage.from("smart-meter-top-up-slips").remove([path]);
-    redirect(topUpResult("topup_error=create"));
+    redirect(tenantTopUpResult("topup_error=create"));
   }
 
   await supabase.from("audit_logs").insert({
@@ -185,7 +191,7 @@ export async function submitSmartMeterTopUp(formData: FormData) {
 
   revalidatePath("/dashboard");
   revalidatePath("/verification");
-  redirect(topUpResult("topup_submitted=1"));
+  redirect(tenantTopUpResult("topup_submitted=1"));
 }
 
 /**

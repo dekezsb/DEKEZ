@@ -14,7 +14,7 @@ export function PaymentSubmitButton() {
       type="submit"
     >
       <Upload className="h-4 w-4" />
-      {pending ? "Submitting..." : "Submit payment"}
+      {pending ? "Menghantar... (Submitting)" : "Hantar bayaran (Submit payment)"}
     </Button>
   );
 }

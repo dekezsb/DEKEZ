@@ -3,14 +3,15 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { requireRole } from "@/lib/auth/session";
-import { formatMalaysiaDate } from "@/lib/date-format";
+import { formatMalaysiaDate, formatMalaysiaDateTime } from "@/lib/date-format";
 import { money } from "@/lib/e-tenancy";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { getProperties } from "@/lib/data/organization";
 import { PaymentSlipRow } from "./payment-slip-row";
+import { OtherPaymentReview } from "./other-payment-review";
 import { Link } from "@/components/app-link";
-import { isOtherPaymentSubmission, otherPaymentTypeLabel } from "@/lib/payments/other-payment";
+import { isOtherPaymentSubmission, isTenantRequestSubmission, otherPaymentTypeLabel } from "@/lib/payments/other-payment";
 import { paymentMatchesFilters } from "@/lib/payments/verification-row";
 import { RenovationPaymentVerification } from "./renovation-payments";
 
@@ -110,6 +111,8 @@ const errorMessages: Record<string, string> = {
     "This tenant has no unpaid rent invoice, so the slip cannot be verified yet. Check the invoices first.",
   other_payment_bill_pending:
     "This tenant's unpaid rent invoice already has another slip waiting for verification. Verify or reject that one first.",
+  request_not_rent:
+    "This is a tenant request with no bank slip (lost key, electricity, deposit balance or other), so it cannot be changed to monthly rent.",
   other_payment_no_open_rent:
     "This tenant has no unpaid rent invoice for this room, so the slip cannot be changed to monthly rent. Check the invoices first.",
   other_payment_invoice:
@@ -236,7 +239,11 @@ export async function PaymentVerificationContent({
     .select("id, tenant_id, tenant_record_id, tenant_application_id, tenancy_id, rent_bill_id, property_id, room_id, bill_month, bill_type, payment_type, amount, payment_date, payment_method, reference_number, receipt_url, verification_status, verified_by, verified_at, created_at, rejection_reason, payment_note, submitted_by_staff_id, receipt_sha256, properties(name), rooms(name, room_number), tenant_applications(monthly_rent, deposit, utility_deposit, admin_notes, registration_mode), rent_bills(bill_month, due_date, amount, deposit_amount, paid_amount, status, rental_invoice_line_items(amount))")
     .in("property_id", propertyIds).order("created_at", { ascending: false }).order("id")) : [];
   // Filters apply to individual slips, including old verified slips with no code.
-  const submissions = allSubmissions.filter((submission) => paymentMatchesFilters({
+  // Pending no-slip tenant requests live in their own "Tenant requests" list.
+  const isPendingTenantRequest = (submission: SubmissionRecord) =>
+    isTenantRequestSubmission(submission) && submission.verification_status === "pending_verification";
+  const pendingTenantRequests = allSubmissions.filter(isPendingTenantRequest);
+  const submissions = allSubmissions.filter((submission) => !isPendingTenantRequest(submission) && paymentMatchesFilters({
     ...submission, bill_month: submission.bill_month ?? single(submission.rent_bills)?.bill_month ?? null,
   }, { status: statusFilter, tenant: params.tenant, method: params.method, month: monthFilter })
     && (params.type === "other_payment" ? isOtherPaymentSubmission(submission)
@@ -264,7 +271,7 @@ export async function PaymentVerificationContent({
   }));
 
   const today = malaysiaDate();
-  const pendingPayments = allSubmissions.filter((submission) => submission.verification_status === "pending_verification");
+  const pendingPayments = allSubmissions.filter((submission) => submission.verification_status === "pending_verification" && !isTenantRequestSubmission(submission));
   const reportedCheckInAmounts = new Map<
     string,
     { rent: number; deposit: number }
@@ -327,6 +334,12 @@ export async function PaymentVerificationContent({
       ) : null}
 
       <RenovationPaymentVerification params={params} returnTo={returnTo} />
+      <TenantRequestsSection
+        errorMessages={errorMessages}
+        profiles={profiles}
+        requests={pendingTenantRequests}
+        tenantRecords={tenantRecords}
+      />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xl font-semibold">Rental payment verification</h2>
         <Button asChild size="sm" variant="outline">
@@ -432,6 +445,91 @@ export async function PaymentVerificationContent({
   );
 }
 
+/**
+ * Tenant request buttons (lost key, electricity, deposit balance, other). No
+ * bank slip and never rent: send maintenance to collect the fee, then press Done.
+ * Done keeps the existing Verify accounting; Cancel rejects the request.
+ */
+function TenantRequestsSection({
+  requests,
+  profiles,
+  tenantRecords,
+  errorMessages,
+}: {
+  requests: SubmissionRecord[];
+  profiles: Map<string, { id: string; full_name: string | null; phone: string | null }>;
+  tenantRecords: Map<string, { id: string; full_name: string; phone: string | null }>;
+  errorMessages: Record<string, string>;
+}) {
+  return (
+    <Card id="tenant-requests">
+      <CardHeader>
+        <CardTitle>
+          Tenant requests{" "}
+          <span className="ml-1 rounded-full bg-violet-100 px-2 py-0.5 text-sm font-semibold text-violet-800">{requests.length}</span>
+        </CardTitle>
+        <CardDescription>
+          Buttons tenants pressed for a lost key, electricity top-up, deposit balance or something else. There is no bank slip and none of
+          these is rent. Send the maintenance team to collect the fee, then press Done. Press Cancel request if the tenant pressed it by mistake.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {requests.length ? (
+          <div className="space-y-3">
+            {requests.map((submission) => {
+              const tenant = submission.tenant_id ? profiles.get(submission.tenant_id) : null;
+              const record = submission.tenant_record_id ? tenantRecords.get(submission.tenant_record_id) : null;
+              const tenantName = tenant?.full_name ?? record?.full_name ?? tenant?.phone ?? record?.phone ?? "Tenant";
+              const propertyName = single(submission.properties)?.name ?? "-";
+              const room = single(submission.rooms);
+              const roomName = room?.room_number ?? room?.name ?? "-";
+              const typeLabel = otherPaymentTypeLabel(submission.payment_type);
+              const known = Number(submission.amount ?? 0) > 0;
+              return (
+                <div
+                  className="grid gap-3 rounded-lg border border-violet-200 bg-violet-50/40 p-4 md:grid-cols-[1fr_16rem]"
+                  data-tenant-request={submission.id}
+                  key={submission.id}
+                >
+                  <div className="min-w-0">
+                    <p className="font-semibold text-gray-950">{tenantName}</p>
+                    <p className="text-sm text-gray-600">{propertyName} / {roomName}</p>
+                    <p className="mt-2 text-sm">
+                      <span className="rounded bg-violet-700 px-2 py-0.5 text-xs font-semibold text-white">REQUEST</span>{" "}
+                      <strong>{typeLabel}</strong>
+                      {" · "}
+                      {known ? `Fee ${money(submission.amount)} (collect on site)` : "Amount to be confirmed when collected"}
+                    </p>
+                    <p className="mt-1 text-xs text-gray-500">Requested {formatMalaysiaDateTime(submission.created_at)} (Malaysia time)</p>
+                    {submission.payment_note ? <p className="mt-2 whitespace-pre-wrap text-xs text-gray-600">{submission.payment_note}</p> : null}
+                  </div>
+                  <OtherPaymentReview
+                    amountSubmitted={money(submission.amount)}
+                    amountSubmittedValue={Number(submission.amount ?? 0)}
+                    errorMessages={errorMessages}
+                    paymentMethod={submission.payment_method}
+                    propertyName={propertyName}
+                    referenceNumber=""
+                    rejectionReason={submission.rejection_reason}
+                    roomName={roomName}
+                    status={submission.verification_status}
+                    submissionId={submission.id}
+                    tenantName={tenantName}
+                    typeLabel={typeLabel}
+                    variant="request"
+                  />
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="text-sm text-gray-500">No tenant requests are waiting.</p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 function nextMonth(month: string) {
   const [year, monthNumber] = month.split("-").map(Number);
   const date = new Date(year, monthNumber, 1);
@@ -523,6 +621,7 @@ function buildRow(
     otherPayment: isOtherPaymentSubmission(submission)
       ? {
           typeLabel: otherPaymentTypeLabel(submission.payment_type),
+          isRequest: isTenantRequestSubmission(submission),
           submittedByStaff: submission.submitted_by_staff_id
             ? profiles.get(submission.submitted_by_staff_id)?.full_name ?? "Staff"
             : null,
