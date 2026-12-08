@@ -194,6 +194,29 @@ export function isOtherPaymentSubmission(
   return submission?.bill_type === OTHER_PAYMENT_BILL_TYPE;
 }
 
+/**
+ * A tenant request button press: an Other payment with no bank slip that the
+ * maintenance team collects on site (lost key, electricity, deposit balance,
+ * other). It is not a bank slip and is never rent, so it is listed under
+ * "Tenant requests", not in Rental payment verification.
+ */
+export function isTenantRequestSubmission(
+  submission:
+    | {
+        bill_type?: string | null;
+        payment_method?: string | null;
+        receipt_url?: string | null;
+      }
+    | null
+    | undefined,
+) {
+  return (
+    isOtherPaymentSubmission(submission) &&
+    submission?.payment_method === OTHER_PAYMENT_COLLECT_METHOD &&
+    !submission?.receipt_url
+  );
+}
+
 /** Label shown on lists: "Other payment — Lost key / key replacement". */
 export function otherPaymentDisplayLabel(paymentType: string | null | undefined) {
   return `Other payment — ${otherPaymentTypeLabel(paymentType)}`;

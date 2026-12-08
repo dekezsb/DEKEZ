@@ -30,8 +30,11 @@ export type OtherPaymentReviewProps = {
   rejectionReason?: string | null;
   errorMessages: Record<string, string>;
   onReferenceMissing?: () => void;
-  /** unlinked-rent: a monthly rent slip with no invoice yet. */
-  variant?: "other" | "unlinked-rent";
+  /**
+   * request: a no-slip tenant request (lost key, electricity...). Done / Cancel
+   * only, never "This is monthly rent".
+   */
+  variant?: "other" | "unlinked-rent" | "request";
 };
 
 /**
@@ -115,7 +118,7 @@ export function OtherPaymentReview({
         </p>
       ) : null}
       <div className="grid gap-2">
-        {variant === "other" ? (
+        {variant !== "unlinked-rent" ? (
         <Button
           size="sm"
           type="button"
@@ -131,9 +134,10 @@ export function OtherPaymentReview({
             setMode("verify");
           }}
         >
-          Verify
+          {variant === "request" ? "Done (fee collected)" : "Verify"}
         </Button>
         ) : null}
+        {variant !== "request" ? (
         <Button
           size="sm"
           type="button"
@@ -142,7 +146,8 @@ export function OtherPaymentReview({
         >
           {variant === "unlinked-rent" ? "Link to rent invoice" : "This is monthly rent"}
         </Button>
-        {variant === "other" && status !== "rejected" ? (
+        ) : null}
+        {variant !== "unlinked-rent" && status !== "rejected" ? (
           <Button
             className="border-red-200 text-red-700 hover:bg-red-50"
             size="sm"
@@ -153,7 +158,7 @@ export function OtherPaymentReview({
               setMode("reject");
             }}
           >
-            Reject
+            {variant === "request" ? "Cancel request" : "Reject"}
           </Button>
         ) : null}
       </div>
@@ -201,7 +206,7 @@ export function OtherPaymentReview({
             ) : null}
             {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
             <div className="flex justify-end gap-2">
-              <Button disabled={busy} type="button" variant="outline" onClick={() => setMode("")}>Cancel</Button>
+              <Button disabled={busy} type="button" variant="outline" onClick={() => setMode("")}>{variant === "request" ? "Back" : "Cancel"}</Button>
               <Button disabled={busy} type="submit">
                 {busy ? <><Loader2 className="h-4 w-4 animate-spin" />Verifying…</> : collectOnSite ? "Confirm fee collected" : "Confirm payment received"}
               </Button>
@@ -247,7 +252,7 @@ export function OtherPaymentReview({
             ) : null}
             {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
             <div className="flex justify-end gap-2">
-              <Button disabled={busy} type="button" variant="outline" onClick={() => setMode("")}>Cancel</Button>
+              <Button disabled={busy} type="button" variant="outline" onClick={() => setMode("")}>{variant === "request" ? "Back" : "Cancel"}</Button>
               <Button disabled={busy || !rentBillId} type="submit">{busy ? "Saving…" : variant === "unlinked-rent" ? "Link to invoice" : "Change to monthly rent"}</Button>
             </div>
           </form>
@@ -256,7 +261,7 @@ export function OtherPaymentReview({
 
       {mode === "reject" ? (
         <div className="mt-3 w-[min(32rem,80vw)] rounded-lg border bg-white p-4">
-          <h2 className="text-base font-semibold text-gray-950">Reject this other payment</h2>
+          <h2 className="text-base font-semibold text-gray-950">{variant === "request" ? "Cancel this tenant request" : "Reject this other payment"}</h2>
           <form action={submit} className="mt-3 space-y-3">
             <input name="submissionId" type="hidden" value={submissionId} />
             <input name="decision" type="hidden" value="rejected" />
@@ -266,9 +271,9 @@ export function OtherPaymentReview({
             </label>
             {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
             <div className="flex justify-end gap-2">
-              <Button disabled={busy} type="button" variant="outline" onClick={() => setMode("")}>Cancel</Button>
+              <Button disabled={busy} type="button" variant="outline" onClick={() => setMode("")}>{variant === "request" ? "Back" : "Cancel"}</Button>
               <Button className="bg-red-600 text-white hover:bg-red-700" disabled={busy} type="submit">
-                {busy ? "Rejecting…" : "Reject payment"}
+                {busy ? "Saving…" : variant === "request" ? "Cancel request" : "Reject payment"}
               </Button>
             </div>
           </form>

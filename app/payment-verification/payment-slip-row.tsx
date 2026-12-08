@@ -14,7 +14,7 @@ import { OtherPaymentReview } from "./other-payment-review";
 
 type Row = PaymentRecordActionsProps & { isCheckIn?: boolean; checkInSummary?: {
   agreedRent: string; requiredDeposit: string; reportedRent: string; reportedDeposit: string; note: string | null;
-} | null; otherPayment?: { typeLabel: string; submittedByStaff: string | null } | null; linkedByCode?: { id: string; tenantName: string; propertyRoom: string; amount: string; status: string }[] };
+} | null; otherPayment?: { typeLabel: string; submittedByStaff: string | null; isRequest?: boolean } | null; linkedByCode?: { id: string; tenantName: string; propertyRoom: string; amount: string; status: string }[] };
 
 export function PaymentSlipRow({ row, paymentMethod, paymentNote, canCorrectPurpose, canReverse, returnTo, errorMessages }: {
   row: Row; paymentMethod: string; paymentNote?: string | null;
@@ -52,6 +52,7 @@ export function PaymentSlipRow({ row, paymentMethod, paymentNote, canCorrectPurp
             propertyName={row.propertyName} roomName={row.roomName} amountSubmitted={row.amountSubmitted}
             amountSubmittedValue={row.amountSubmittedValue} typeLabel={row.otherPayment.typeLabel} paymentMethod={paymentMethod} referenceNumber={reference}
             rejectionReason={row.rejectionReason} errorMessages={errorMessages}
+            variant={row.otherPayment.isRequest ? "request" : "other"}
             onReferenceMissing={() => { setMessage("Please enter bank code."); setFailed(true); setEditing(true); input.current?.focus(); }} />
         : <PaymentRecordActions {...row} inline paymentMethod={paymentMethod} referenceNumber={reference}
         canCorrectPurpose={canCorrectPurpose} canReverse={canReverse} returnTo={returnTo} errorMessages={errorMessages}

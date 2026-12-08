@@ -12,6 +12,7 @@ import { verificationBankReference } from "@/lib/payments/bank-reference";
 import {
   depositBalanceCheck,
   isOtherPaymentSubmission,
+  isTenantRequestSubmission,
   isOtherPaymentType,
   otherPaymentCategory,
   otherPaymentDescriptionFromNote,
@@ -478,10 +479,12 @@ async function loadConvertibleSubmission(
   const { data: current } = await db
     .from("payment_submissions")
     .select(
-      "id, verification_status, bill_type, rent_bill_id, tenant_id, tenant_record_id, property_id, room_id, payment_type, amount, payment_date, payment_note",
+      "id, verification_status, bill_type, rent_bill_id, tenant_id, tenant_record_id, property_id, room_id, payment_type, amount, payment_date, payment_note, payment_method, receipt_url",
     )
     .eq("id", submissionId)
     .maybeSingle();
+  // A no-slip tenant request (lost key, electricity...) is never rent.
+  if (isTenantRequestSubmission(current)) return { error: "request_not_rent" };
   const unlinkedRent = Boolean(
     current && current.bill_type === "monthly_rent" && !current.rent_bill_id,
   );
