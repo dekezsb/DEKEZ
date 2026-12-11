@@ -352,7 +352,7 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
     loadWorkingStatementIds(supabase, company.id),
     // Private immutable offsets; role checked above, company scoped here. Bank
     // continues to come from its existing statements, never from these rows.
-    allReportRows(createAdminClient().from("historical_bank_credit_classifications").select("id, statement_line_id, account_id, amount, classification_date, original_bank_date, reference_number, description").eq("company_id", company.id).lte("classification_date", endDate)),
+    allReportRows(createAdminClient().from("active_historical_bank_credit_classifications").select("id, statement_line_id, account_id, amount, classification_date, original_bank_date, reference_number, description").eq("company_id", company.id).lte("classification_date", endDate)),
   ]);
   const branchResult = branchPromise ? await branchPromise : null;
 

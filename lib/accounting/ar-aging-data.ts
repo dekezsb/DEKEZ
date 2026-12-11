@@ -108,7 +108,7 @@ export async function loadArAging(
       allReportRows<Row>(supabase.from("accounting_journal_entries").select("id, entry_date, status").eq("company_id", companyId).eq("status", "posted").lte("entry_date", asAt) as any),
       allReportRows<Row>(supabase.from("accounting_journal_lines").select("id, journal_entry_id, account_id, property_id, debit, credit").in("account_id", receivableIds) as any),
       allReportRows<Row>(supabase.from("bank_manual_transactions").select("id, amount, offset_account_id, property_id, transaction_date").eq("company_id", companyId).in("offset_account_id", receivableIds).lte("transaction_date", asAt) as any),
-      propertyId ? Promise.resolve({ data: [] as Row[], error: null }) : allReportRows<Row>(supabase.from("historical_bank_credit_classifications").select("id, account_id, amount, classification_date").eq("company_id", companyId).in("account_id", receivableIds).lte("classification_date", asAt) as any),
+      propertyId ? Promise.resolve({ data: [] as Row[], error: null }) : allReportRows<Row>(supabase.from("active_historical_bank_credit_classifications").select("id, account_id, amount, classification_date").eq("company_id", companyId).in("account_id", receivableIds).lte("classification_date", asAt) as any),
     ]);
     const postedEntry = new Set(must("journal entries", entries).map((entry) => entry.id as string));
     const sign = (accountId: string) => (accountRows.find((row) => row.id === accountId)?.normal_balance === "credit" ? -1 : 1);

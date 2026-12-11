@@ -40,3 +40,25 @@ historical-classification-report.test.cjs checks the reporting contract and curr
 ## Release verification
 
 The corrected read-only production preview identifies all 468 remaining credits (RM214,937.19) as ready, including July's RM18,360. Previously completed credits and all prior partial allocations remain unchanged. Both schema updates are installed with no financial execution. Deployment is user-approved; confirmation is still required to actually clear these amounts.
+
+## Reversing one historical tag (audited, never deletes)
+
+Migration `20261212013000_reverse_historical_credit_classification.sql`. Needed when a tagged credit was really something else (for
+example forfeited booking deposit income that must be posted as Dr 1011 / Cr 4910) and the old 1100 offset would double count it.
+
+* The original rows in `historical_bank_credit_classifications` are never updated or deleted.
+* `reverse_historical_bank_credit_classification(p_company, p_actor, p_statement_line_id, p_reason, p_reopen_statement default true)`
+  is SECURITY DEFINER, service-role only, one bank line per call. The actor check is `assert_voucher_actor` (admin / super_admin, or an
+  active owner / admin / admin_team of the company). The reason (5–500 characters) is required; the period must not be locked; the
+  statement must not be void; the line must have no matches.
+* It appends a row to `historical_bank_credit_classification_reversals` (who, when, why, old account, amount, full snapshot; immutable),
+  writes an `accounting_audit_logs` row (`tag_reversed`), sets the bank line back to `unmatched` and, when the statement was
+  `reconciled`, re-opens it to `in_progress` (finish it again with the normal Finish button).
+* `active_historical_bank_credit_classifications` is the view of tags still in force. Reports, TB, Balance Sheet and AR aging read it, so a
+  reversed tag stops reducing 1100 immediately. Never read the base table for balances.
+* The lock trigger (`protect_historical_bank_classification`) now applies to active tags only. Every other tag stays locked exactly as
+  before, and a tag can never be reversed twice. The preview/clear functions still skip a reversed line (its tag row still exists), so a
+  cleanup can never re-tag it.
+* After reversing: post the Receipt Voucher dated inside that statement month (Bank Reconciliation only matches same-month entries), match it in
+  Bank Reconciliation as an `accounting_voucher`, then finish the statement.
+* There is deliberately no button: Bank history is read-only by contract. Run the RPC through the service role (see the release steps).
