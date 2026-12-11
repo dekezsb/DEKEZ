@@ -31,7 +31,7 @@ test('v2 is the active server path; confirmation and current lock warning are re
 });
 test('report source is private, company-scoped, current-date AR-only; P&L does not read it',()=>{
  const page=read('app/reports/page.tsx');
- assert.match(page,/createAdminClient\(\).from\("historical_bank_credit_classifications"\)[^\n]+eq\("company_id", company.id\).lte\("classification_date", endDate\)/);
+ assert.match(page,/createAdminClient\(\).from\("active_historical_bank_credit_classifications"\)[^\n]+eq\("company_id", company.id\).lte\("classification_date", endDate\)/);
  assert.match(page,/if \(!selectedPropertyId\) for \(const entry of historicalClassifications\)/);
  assert.match(page,/manualNetDebitByAccount.set\(entry.account_id,[^\n]+- Number\(entry.amount\)/);
  assert.match(page,/for \(const entry of historicalClassifications\) addPosting\(entry.account_id,[^\n]+entry.classification_date/);
@@ -44,4 +44,16 @@ test('current-date classification reduces AR once, leaves past snapshot/Bank/pro
  const offset={...base[0],id:'classification',date:'2026-10-21',amount:-18360,source:'Historical bank classification'};
  const before=balanceSnapshot('2026-08-31',defs,base,''),historical=balanceSnapshot('2026-08-31',defs,[...base,offset],''),after=balanceSnapshot('2026-10-21',defs,[...base,offset],'');
  assert.deepEqual(historical,before);assert.equal(after.rows.find(r=>r.key==='ar').amount,1640);assert.equal(after.rows.find(r=>r.key==='bank').amount,50000);assert.equal(after.rows.find(r=>r.key==='profit').amount,10000);
+});
+test('reports and AR aging read only active (not reversed) tags; the RPC is manager-only and service-role only',()=>{
+ const page=read('app/reports/page.tsx'),ar=read('lib/accounting/ar-aging-data.ts');
+ for(const [name,src] of [['reports page',page],['ar aging',ar]]){
+  assert.doesNotMatch(src,/from\("historical_bank_credit_classifications"\)/,name);
+  assert.match(src,/from\("active_historical_bank_credit_classifications"\)/,name);
+ }
+ const migration=read('supabase/migrations/20261212013000_reverse_historical_credit_classification.sql');
+ assert.match(migration,/security definer/);assert.match(migration,/assert_voucher_actor\(p_company, p_actor\)/);
+ assert.match(migration,/revoke all on function public\.reverse_historical_bank_credit_classification\(uuid, uuid, uuid, text, boolean\) from public, anon, authenticated;/);
+ assert.match(migration,/grant execute on function public\.reverse_historical_bank_credit_classification\(uuid, uuid, uuid, text, boolean\) to service_role;/);
+ assert.doesNotMatch(migration,/delete from|truncate|update public\.historical_bank_credit_classifications/i);
 });

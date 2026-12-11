@@ -221,7 +221,7 @@ test('loader: receivable account postings are separated into journals, bank vouc
       { id: 'x2', journal_entry_id: 'void-entry', account_id: 'ar', property_id: null, debit: 999, credit: 0 }, // not posted: ignored
     ],
     bank_manual_transactions: [{ id: 'm1', amount: -2590, offset_account_id: 'ar', property_id: null }, { id: 'm2', amount: -12000, offset_account_id: 'dep', property_id: null }],
-    historical_bank_credit_classifications: [{ id: 'h1', account_id: 'ar', amount: 214937.19 }],
+    active_historical_bank_credit_classifications: [{ id: 'h1', account_id: 'ar', amount: 214937.19 }],
   });
   const result = await arData.loadArAging(supabase, 'c1', [{ id: 'p1', name: 'Alpha' }], '2026-11-27');
   const by = Object.fromEntries(result.manual.map((row) => [row.label.split(' ')[0], row]));
